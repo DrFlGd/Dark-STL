@@ -48,7 +48,7 @@ from then on and its sorting can be changed in that file.
 |------------|------------|
 | `format`   | 1. A file made for a newer Dark STL (a higher number) is left out and listed as a problem. |
 | `name`     | The game's name, as the library lists it. Required. |
-| `engine`   | Which backend reads it: `unreal4`, `unreal5`, `unreal3`, `fromsoft`, `reengine`, `redengine`, `renderware`, `rage`, `idtech`. Required unless the profile `extends` another. |
+| `engine`   | Which backend reads it: `unreal4`, `unreal5`, `unreal3`, `fromsoft`, `reengine`, `redengine`, `renderware`, `rage`, `idtech`, `sc2`. Required unless the profile `extends` another. |
 | `importer` | The importer that reads it, when not the engine's usual one (`unreal` for Unreal 4/5). The shipped Returnal and Borderlands profiles name their own importers (`returnal`, `borderlands`). |
 | `extends`  | Another profile's name: that profile's settings are taken first and this file's go over them (each section is merged key by key, one level down). |
 | `defaults` | `true` only in `unreal-defaults.json`: the settings every Unreal 4/5 game starts from (its own file's settings go over them, and its `models` keys replace the defaults' one by one). |
@@ -237,6 +237,21 @@ GTA IV and V are read entirely from their profiles (`gta4.json`, `gta5.json`), i
 
 The archive keys are never in a profile: Dark STL finds them in the user's own `GTA5.exe` or `GTAIV.exe`.
 
+### `sc2`: StarCraft II
+
+StarCraft II is read with its profile (`starcraft2.json`), so a file of the same name in the profiles
+folder replaces it:
+
+* `recognise.files` (files or folders beside which the folder is the game: `SC2Data`, the executable),
+  and `recognise.products` (the `.build.info` product codes, `s2`);
+* `mods`: the mods in the order they load (later ones override earlier ones, and a model's textures are
+  looked for in its own mod, then those before it); mods not named come after, campaigns last;
+* `groups`: a group suffix per list of mods (`campaign`, `Nova`, `Co-op`), so their units are grouped apart;
+* `locale`: whose `GameStrings.txt` names the units (`enus`);
+* `sc2.unit` (metres per model unit, 1.0 as shipped), `sc2.team_colour` (the neutral `[r, g, b]` mixed
+  into team-coloured parts) and `textures.normal_green` (`directx` or `opengl`; empty: worked out from each
+  normal map).
+
 ## Shipped profiles
 
 | File                   | Game                    | Importer      |
@@ -251,3 +266,4 @@ The archive keys are never in a profile: Dark STL finds them in the user's own `
 | `gtasa.json`           | Grand Theft Auto: San Andreas | `renderware` |
 | `gta4.json`            | Grand Theft Auto IV     | `rage`        |
 | `gta5.json`            | Grand Theft Auto V      | `rage`        |
+| `starcraft2.json`      | StarCraft II            | `sc2`         |

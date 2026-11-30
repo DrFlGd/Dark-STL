@@ -53,6 +53,7 @@ Supported today:
 - **Grand Theft Auto:** III, Vice City, San Andreas, IV (with its episodes) and V (PC).
 - **DOOM Eternal** (id Tech 7) and **DOOM: The Dark Ages** (id Tech 8). DOOM (2016) and DOOM VFR
   come next.
+- **StarCraft II** (all campaigns, Nova Covert Ops and Co-op), straight from its Battle.net install.
 - **Files from other tools:** Wavefront OBJ, glTF and GLB, FBX, ActorX PSK and PSKX.
 
 ## Install
@@ -223,6 +224,22 @@ neither.
   Game tools › Oodle* at an `oo2core_9_win64.dll` or Eternal's. Skinned models with six or eight
   joints per vertex keep the four heaviest. Vegetation and strand-hair models aren't read. Checked
   only on synthetic files so far.
+
+- **StarCraft II:** add the game's install folder as it is (the Battle.net one, with `.build.info` and
+  `SC2Data`, e.g. `C:\Program Files (x86)\StarCraft II`): nothing to extract. Models (`.m3`) are read
+  straight from the game's CASC storage (the first scan reads its file list, the MNDX root, once and
+  keeps it), with the textures their materials name (`.dds`, some `.tga`) and the sequences (Stand,
+  Walk, Attack, Death...) of the model and of the `.m3a` animation files beside it for the Pose tab.
+  When several mods hold the same model (Liberty, Swarm, Void), the newest one's is listed, and a
+  model's textures come from its own mod first, then the mods it builds on. Units are sorted by race
+  (campaign, Nova and Co-op heroes in groups of their own), with buildings, portraits (good busts),
+  doodads (as props, by tileset) and effects in kinds of their own, and named as the game names them
+  (`GameStrings.txt` and the unit, actor and model data). Team-coloured parts get a neutral team colour
+  (set another in a game profile: `sc2.team_colour`). A folder extracted with CascView or CASC Explorer
+  that kept the `mods\...` and `campaigns\...` folders works too, and so does a single `.m3` with its
+  textures beside it. Collect copies each model's files out of the storage (with its name), so the copy
+  needs no game. Encrypted files (rare in StarCraft II) are skipped with a note. Checked only on
+  synthetic files so far.
 
 - **Posing Unreal 4/5 models** (Returnal, Borderlands 3, Wonderlands, Borderlands 4): a skeletal
   mesh can be posed on the Pose tab with every `AnimSequence` made for its `Skeleton` asset. The
@@ -436,7 +453,11 @@ read it; the archive keys and the bundled file lists are copied from
 [Smithbox](https://github.com/vawser/Smithbox) (MIT, see
 `src/darkstl/importers/fromsoft/filelists/LICENSE.txt`). The id Tech 7 and 8 formats (DOOM Eternal, DOOM: The Dark Ages) follow
 [Valen](https://github.com/jandk/valen) by jandk (MIT) and
-[EntityAtlan](https://github.com/FlavorfulGecko5/EntityAtlan) by FlavorfulGecko5 (MIT). Dark STL is an independent
+[EntityAtlan](https://github.com/FlavorfulGecko5/EntityAtlan) by FlavorfulGecko5 (MIT). StarCraft II's CASC storage and
+MNDX root follow [CascLib](https://github.com/ladislav-zezula/CascLib)'s notes by Ladislav Zezula, the
+[wowdev.wiki CASC page](https://wowdev.wiki/CASC) and the [marisa-trie](https://github.com/s-yata/marisa-trie) layout;
+its M3 models follow the m3addon / [m3studio](https://github.com/Solstice245/m3studio) `structures.xml` description
+(Florian Köberle, NiNtoxicated, Talv, Solstice245 and others). Dark STL is an independent
 reimplementation and contains no code or data from the games; you need your own copies.
 
 The page bundles [Preact](https://preactjs.com) (MIT), [htm](https://github.com/developit/htm)
