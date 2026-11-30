@@ -252,6 +252,21 @@ folder replaces it:
   into team-coloured parts) and `textures.normal_green` (`directx` or `opengl`; empty: worked out from each
   normal map).
 
+### `bethesda`: Fallout 3, Fallout: New Vegas, Fallout 4, Skyrim
+
+The Bethesda games are read with their profiles (`fallout3.json`, `falloutnv.json`, `fallout4.json`,
+`skyrim.json`, `skyrimse.json`), so a file of the same name in the profiles folder replaces one:
+
+* `recognise.files` (the executable and a base archive below the game folder);
+* `plugins`: the game's own plugins in load order (other plugins in `Data` come after, masters first, then by name);
+* `archives.type` (`bsa` or `ba2`) and `archives.base` (the name prefix of the game's own archives, read first);
+* `language`: whose string tables name things in a localized plugin (`english`, Fallout 4's `en`);
+* `bethesda.stream` (the NIF user version 2 that marks the game's meshes: 34, 83, 100, 130),
+  `bethesda.unit` (metres per game unit, 0.0142875 as shipped), `bethesda.actors` (the folders of
+  creatures and people), `bethesda.skeleton` / `skeleton_female` / `havok_skeleton` (beside a creature's
+  meshes, or below `bethesda.human` for people), `bethesda.animations` and `animation_format` (`kf` or
+  `hkx`), `bethesda.max_animations` (how many clips the Pose tab lists, 800) and `textures.normal_green`.
+
 ## Shipped profiles
 
 | File                   | Game                    | Importer      |
@@ -267,3 +282,8 @@ folder replaces it:
 | `gta4.json`            | Grand Theft Auto IV     | `rage`        |
 | `gta5.json`            | Grand Theft Auto V      | `rage`        |
 | `starcraft2.json`      | StarCraft II            | `sc2`         |
+| `fallout3.json`        | Fallout 3               | `bethesda`    |
+| `falloutnv.json`       | Fallout: New Vegas      | `bethesda`    |
+| `fallout4.json`        | Fallout 4               | `bethesda`    |
+| `skyrim.json`          | Skyrim                  | `bethesda`    |
+| `skyrimse.json`        | Skyrim Special Edition  | `bethesda`    |

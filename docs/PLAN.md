@@ -50,6 +50,7 @@ importer and registering it in `importers/__init__.py`:
 | RAGE (GTA V, then GTA IV) | GTA V: `.rpf` v7 archives (open, AES, NG, nested) with keys found in the user's `GTA5.exe`, RSC7 resources in the original and the Enhanced layouts: `.ydr` drawables, `.ydd` ped components (each ped an outfit), `.yft` vehicles with their wheels, `.ytd` textures, `.ycd` animations, names from `.gxt2` and the `.meta` lists. GTA IV (and its episodes): IMG3 archives with the key found in `GTAIV.exe`, RSC5 `.wdr`, `.wdd` (outfits), `.wft` (vehicles with their wheels), `.wtd`, names from the `.ide` files and `.gxt` | Synthetic files (0.51.0 GTA V, 0.52.0 GTA IV) |
 | id Tech 6/7/8 (DOOM, DOOM Eternal, DOOM: The Dark Ages) | `.resources` containers (IDCL; DOOM 2016's `.index`) and `.streamdb` with the game's Oodle, BIM textures, `.lwo` static and `.md6mesh` skinned models, `.md6skl` skeletons, `.md6anim` animations, `material2` decls. See Reading id Tech 6/7/8 files | DOOM Eternal (0.53.0) and DOOM: The Dark Ages (0.54.0) built, synthetic files only; DOOM 2016 waits on Jerred's sample files |
 | StarCraft II | The Battle.net install's CASC storage read in place (`.build.info`, build config, encoding file, local indexes, `data.###` with BLTE frames, the MNDX root and its MAR name dictionaries), or CascView / CASC Explorer folders: `.m3` models (regions as parts, standard and composite materials, bones, skin weights), `.m3a` animations, `.dds`/`.tga` textures, names from `GameStrings.txt` and the data catalogs. See Reading StarCraft II files | Synthetic files only (0.56.0) |
+| Bethesda (Fallout 3, New Vegas, Fallout 4, Skyrim, Skyrim SE) | The installed game read in place: BSA v104 (zlib) and v105 (LZ4), BA2 GNRL and DX10 archives with loose files in `Data` overriding them, NIF 20.2.0.7 for every user version (NiTriShape with skin partitions, BSTriShape packed vertices, SSE skinned shapes, FO4 BSSkin), shader texture sets and FO4 `.bgsm`/`.bgem` materials, skeletons, KF (key frames and B-splines) and Havok `.hkx` animations, names from the plugins' `FULL` names and string tables. See Reading Bethesda files | Synthetic files only (0.57.0) |
 
 An importer implements `can_open` and `load`, and optionally `scan` (to list its models in a
 folder), `detect_game`, `variants` (files holding several models) and `describe`.
@@ -962,6 +963,66 @@ terrain, volume, creep, reflection, lens flare) aren't read; a region uses its f
 material; only bones' location, rotation and scale are animated (no material or visibility tracks);
 the unit size and normal-map green are to be confirmed on real files.
 
+### Reading Bethesda files
+
+Requested by Jerred on 2026-11-30 (Fallout 3, New Vegas, Fallout 4 and Skyrim); built in 0.57.0 by one
+importer, `importers/bethesda/`, with the games' differences in five profiles (`fallout3`, `falloutnv`,
+`fallout4`, `skyrim`, `skyrimse`). The formats follow the NifTools `nif.xml`, the UESP file format pages
+and Material Editor's `.bgsm` layout; no code is copied. Brief: `briefs/13-bethesda-import.md`.
+
+**Archives.** BSA v104 (Fallout 3, New Vegas, Skyrim: zlib) and v105 (Skyrim SE: LZ4 frames, wider
+folder records), with the archive's compressed-by-default flag, the per-file toggle bit and embedded
+names; BA2 `BTDX` v1/7/8, `GNRL` (files, zlib) and `DX10` (textures in chunks, the DDS header rebuilt
+with a DX10 extension). The game's own archives are read first (the profile's `archives.base` prefix),
+then those of the plugins in load order, then the rest; loose files under `Data/meshes`, `textures`,
+`materials` and `strings` win over all of them, as in the game. The `lz4` package decodes SE archives
+(a slower pure-Python decoder is used without it).
+
+**Meshes.** NIF 20.2.0.7 with user version 12 and stream 34 (Fallout 3 / NV), 83 (Skyrim), 100 (SE)
+and 130 (Fallout 4); block sizes in the header let unknown blocks be stepped over. `NiTriShape`/
+`NiTriStrips` with `NiTriShapeData` (strips joined), `BSTriShape`/`BSSubIndexTriShape`/
+`BSMeshLODTriShape`/`BSDynamicTriShape` with packed vertices (half floats in FO4 unless full
+precision), SE skinned shapes taking their vertices from the skin partition. Nodes place rigid parts
+(matrices read row-major, v' = R v, as nifly does); skins (`NiSkinInstance`/`BSDismemberSkinInstance`
+with `NiSkinData`, FO4 `BSSkin::Instance`/`BoneData`) give the rest pose as the weighted sum of each
+bone's world transform times its skin transform. Editor markers, collision and proxy shapes are
+dropped. Units are 0.0142875 m (`bethesda.unit`).
+
+**Materials.** `BSShaderTextureSet` slots by game (diffuse, normal, glow, parallax, environment,
+specular...), `BSLightingShaderProperty`/`BSEffectShaderProperty` (Skyrim, FO4: UV offset and scale,
+two-sided, model-space normals), Fallout 3's `BSShaderPPLightingProperty` and `NiTexturingProperty`;
+FO4's `.bgsm`/`.bgem` named by the shader replace its texture set. Two-channel (BC5) normal maps get
+their blue rebuilt.
+
+**Skeletons and animation.** A creature's `skeleton.nif` is found beside or above its meshes (people:
+the profile's `bethesda.human` folder; women: `skeleton_female` when the path says so); the model's own
+extra bones are added. Fallout 3 / NV: `.kf` files (`NiControllerSequence` with
+`NiTransformInterpolator`/`Data`: linear, quadratic, TBC and XYZ-Euler keys, sampled linearly between keys, and
+`NiBSplineCompTransformInterpolator`). Skyrim / FO4: Havok `.hkx` read with the FromSoftware Havok
+reader , its skeleton matched to the NIF's by
+bone name and its scale worked out against it. The Pose tab lists up to `max_animations` clips.
+
+**Names.** The plugins in load order (the game's own first), records of the model-bearing types
+(`WEAP`, `ARMO`, `ARMA`, `MISC`, `NPC_`, `CREA`, `STAT`, `FURN`...), compressed and localized ones
+included; later plugins win. Armour addons take their armour's name (female, first person and ground
+models get a suffix), a person's face (`facegendata/facegeom/<plugin>/<form id>.nif`) the person's
+name, a creature skin its race's, Fallout 3's creature parts (`NIFZ`) the creature's. Cached per game by
+the plugins' sizes and times.
+
+**Catalog.** Weapons, Armor (with Clothes), Characters (by creature; People), Faces & Hair, Effects,
+Map Pieces, Objects; LOD, markers and skeletons hidden. A folder is one of these games by its profile's
+files (the executable, a base archive), a `darkstl-game.json` marker, or for an extraction the stream
+version of its first NIF.
+
+**Collect and packages.** *Game files* writes the model, its textures, its material files, its
+skeleton(s), the animations that pose it and its name (`<model>.darkstl-name.json`) under their game
+paths, plus the game marker, so the copy works without the game.
+
+**Not done / risks.** Byte-built files only. To confirm on real files: Havok translation units, the
+KF Euler order, the FO4 `BSSkin` bone transform convention and the normal maps' green direction (auto
+by default). Older NIFs (Oblivion, Morrowind, pre-20.2.0.7), console (big-endian) files, Starfield,
+FaceGen tints, morphs, terrain and particle systems aren't read.
+
 ### Step 1: even vertex spacing
 
 Two methods, both in the app and the command line:
@@ -1230,6 +1291,10 @@ src/darkstl/
                 models and .m3a), games.py (the profile), store.py (names -> storage or loose files, mod
                 order), materials.py (layers -> roles, team colour, DXT5nm normals), catalog.py,
                 animation.py (sequences -> poses), names.py (GameStrings and the data catalogs)
+    bethesda/   Fallout 3, New Vegas, Fallout 4, Skyrim (LE, SE): formats/ (BSA, BA2, LZ4, NIF, BGSM,
+                ESM plugins and string tables), games.py (the profiles), store.py (archives + loose
+                files in load order), catalog.py, materials.py, animation.py (skeletons, KF, HKX),
+                names.py (plugin names)
   geometry/     TriMesh, subdivision, isotropic remesh, UV seam matching, closest-point queries,
                 displacement, room.py (room around thin parts, thickness, keeping thin parts from
                 clipping), intersect.py (triangles passing through each other)
@@ -1289,15 +1354,17 @@ Each release's notes are in [releases/](releases/).
 | 0.50 to 0.54 | Grand Theft Auto III, Vice City, San Andreas, IV and V; DOOM Eternal and DOOM: The Dark Ages |
 | 0.55 | Finish, Cut and the painted 3MF moved to Model Painter (Phase 8) |
 | 0.56 | StarCraft II, straight from its CASC storage (Phase 9) |
+| 0.57 | Fallout 3, New Vegas, Fallout 4 and Skyrim, straight from the installed games (Phase 10) |
 
 ### Where things stand (2026-11-09)
 
 - **Done:** Finish, Cut and the painted 3MF moved to Model Painter in 0.55.0 (Phase 8); StarCraft II
-  in 0.56.0 (Phase 9, synthetic files only).
+  in 0.56.0 (Phase 9, synthetic files only); Fallout 3, New Vegas, Fallout 4 and Skyrim in 0.57.0
+  (Phase 10, synthetic files only).
 - **Next:** in-game names for the RE Engine games.
 - **Waiting on Jerred:** DOOM (2016) and DOOM VFR need sample files from the game; the mobile and
   console versions of GTA wait for his go-ahead; the checks on his own installs in Phase 1 (Cyberpunk
-  2077, Returnal's first-person models, Grand Theft Auto, the DOOM games, StarCraft II, the RE Engine games) and
+  2077, Returnal's first-person models, Grand Theft Auto, the DOOM games, StarCraft II, the Bethesda games, the RE Engine games) and
   Library II on his libraries.
 
 ### Phase 0: foundations (the first pull request)
@@ -1475,6 +1542,16 @@ The plan is in Reading id Tech 6/7/8 files above.
 - [ ] DOOM (2016) and DOOM VFR: their `.index`/`.resources`/`.patch` and the older layouts, from
       Jerred's samples (the next free version once they arrive)
 - [ ] Check each on Jerred's installs
+
+### Phase 10: Bethesda games
+
+The plan and formats are in Reading Bethesda files above.
+
+- [x] BSA (v104, v105) and BA2 archives with loose overrides; NIF meshes for all five games; texture
+      sets and `.bgsm`/`.bgem`; skeletons, KF and HKX posing; plugin names; catalog, Collect and
+      packages (0.57.0; synthetic files only)
+- [ ] Check on Jerred's installs: Havok units, KF Euler order, FO4 skin transforms, normal green
+- [ ] Oblivion and Starfield (older NIF / newer mesh formats)
 
 ### Phase 9: StarCraft II
 

@@ -1,0 +1,57 @@
+{
+  "format": 1,
+  "name": "Skyrim Special Edition",
+  "short": "SSE",
+  "engine": "bethesda",
+  "recognise": {
+    "files": [
+      "SkyrimSE.exe",
+      "SkyrimVR.exe",
+      "Data/Skyrim - Meshes0.bsa"
+    ]
+  },
+  "plugins": [
+    "Skyrim.esm",
+    "Update.esm",
+    "Dawnguard.esm",
+    "HearthFires.esm",
+    "Dragonborn.esm",
+    "ccBGSSSE001-Fish.esm",
+    "ccQDRSSE001-SurvivalMode.esl",
+    "ccBGSSSE037-Curios.esl",
+    "ccBGSSSE025-AdvDSGS.esm",
+    "_ResourcePack.esl"
+  ],
+  "archives": {
+    "type": "bsa",
+    "base": [
+      "Skyrim - "
+    ]
+  },
+  "language": "english",
+  "bethesda": {
+    "stream": 100,
+    "unit": 0.0142875,
+    "actors": [
+      "meshes/actors"
+    ],
+    "skeleton": [
+      "character assets/skeleton.nif"
+    ],
+    "skeleton_female": [
+      "character assets/skeleton_female.nif"
+    ],
+    "havok_skeleton": [
+      "character assets/skeleton.hkx",
+      "character assets/skeleton_female.hkx"
+    ],
+    "animations": [
+      "animations"
+    ],
+    "human": "meshes/actors/character",
+    "animation_format": "hkx"
+  },
+  "textures": {
+    "normal_green": null
+  }
+}

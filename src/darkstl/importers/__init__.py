@@ -12,6 +12,7 @@ from pathlib import Path
 from ..errors import FormatError
 from ..model import SourceModel
 from .base import Importer
+from .bethesda import BethesdaImporter
 from .borderlands import BorderlandsImporter
 from .fbx import FbxImporter
 from .fromsoft import FromSoftwareImporter
@@ -31,7 +32,7 @@ from .wavefront import WavefrontImporter
 # Order matters: the first importer whose can_open takes a path opens it, and the first to recognise a folder
 # names its game. The Unreal importer comes after Returnal and Borderlands: it takes every other Unreal game.
 IMPORTERS: list[Importer] = [PackageImporter(), FromSoftwareImporter(), RedEngineImporter(), IdTechImporter(),
-                             Sc2Importer(), REEngineImporter(), RenderWareImporter(), RageImporter(),
+                             Sc2Importer(), BethesdaImporter(), REEngineImporter(), RenderWareImporter(), RageImporter(),
                              ReturnalImporter(), BorderlandsImporter(), UnrealImporter(), GltfImporter(),
                              FbxImporter(), PskImporter(), WavefrontImporter()]
 

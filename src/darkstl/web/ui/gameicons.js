@@ -12,6 +12,7 @@ const SHORT = {
   "Grand Theft Auto III": "GTA3", "Grand Theft Auto: Vice City": "GTVC", "Grand Theft Auto: San Andreas": "GTSA",
   "Grand Theft Auto IV": "GTA4", "Grand Theft Auto V": "GTA5",
   "DOOM Eternal": "DE", "DOOM (2016)": "D16", "DOOM: The Dark Ages": "TDA", "StarCraft II": "SC2",
+  "Fallout 3": "FO3", "Fallout: New Vegas": "FNV", "Fallout 4": "FO4", "Skyrim": "TES5", "Skyrim Special Edition": "SSE",
 };
 
 export const gameShort = (name) => SHORT[name] || (name || "?").split(/\s+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 3).toUpperCase();

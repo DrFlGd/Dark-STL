@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "name": "Skyrim",
+  "short": "TES5",
+  "engine": "bethesda",
+  "recognise": {
+    "files": [
+      "TESV.exe",
+      "Data/Skyrim - Meshes.bsa"
+    ]
+  },
+  "plugins": [
+    "Skyrim.esm",
+    "Update.esm",
+    "Dawnguard.esm",
+    "HearthFires.esm",
+    "Dragonborn.esm"
+  ],
+  "archives": {
+    "type": "bsa",
+    "base": [
+      "Skyrim - "
+    ]
+  },
+  "language": "english",
+  "bethesda": {
+    "stream": 83,
+    "unit": 0.0142875,
+    "actors": [
+      "meshes/actors"
+    ],
+    "skeleton": [
+      "character assets/skeleton.nif"
+    ],
+    "skeleton_female": [
+      "character assets/skeleton_female.nif"
+    ],
+    "havok_skeleton": [
+      "character assets/skeleton.hkx",
+      "character assets/skeleton_female.hkx"
+    ],
+    "animations": [
+      "animations"
+    ],
+    "human": "meshes/actors/character",
+    "animation_format": "hkx"
+  },
+  "textures": {
+    "normal_green": null
+  }
+}

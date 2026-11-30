@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dark-stl"
-version = "0.56.0"
+version = "0.57.0"
 description = "Browse FromSoftware and RE Engine game models, add texture detail by displacement, and export print-ready meshes"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -15,6 +15,7 @@ dependencies = [
     "texture2ddecoder>=1.0.4",
     "zstandard>=0.21",
     "cryptography>=41",  # AES for archives games encrypt (FromSoftware, Unreal paks, GTA V)
+    "lz4>=4.0",  # Skyrim Special Edition's archives (a slower built-in reader is used without it)
 ]
 
 [project.optional-dependencies]

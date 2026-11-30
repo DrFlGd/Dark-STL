@@ -54,6 +54,8 @@ Supported today:
 - **DOOM Eternal** (id Tech 7) and **DOOM: The Dark Ages** (id Tech 8). DOOM (2016) and DOOM VFR
   come next.
 - **StarCraft II** (all campaigns, Nova Covert Ops and Co-op), straight from its Battle.net install.
+- **Bethesda:** Fallout 3, Fallout: New Vegas, Fallout 4, The Elder Scrolls V: Skyrim (original and
+  Special Edition), straight from the installed game.
 - **Files from other tools:** Wavefront OBJ, glTF and GLB, FBX, ActorX PSK and PSKX.
 
 ## Install
@@ -240,6 +242,21 @@ neither.
   textures beside it. Collect copies each model's files out of the storage (with its name), so the copy
   needs no game. Encrypted files (rare in StarCraft II) are skipped with a note. Checked only on
   synthetic files so far.
+
+- **Fallout 3, Fallout: New Vegas, Fallout 4, Skyrim (and Skyrim Special Edition):** add the game's
+  install folder as it is (the one with `Data`, e.g. `C:\Program Files (x86)\Steam\steamapps\common\Skyrim
+  Special Edition`): nothing to extract. Models (`.nif`) are read straight from the game's archives
+  (`.bsa`, `.ba2`), with loose files in `Data` taking their place as the game does, and a folder that
+  was extracted with BSA Browser or a single `.nif` with its textures nearby works too. Every NIF
+  version of these games is read (Fallout 3 / New Vegas and Skyrim's `NiTriShape`s, Skyrim Special
+  Edition's and Fallout 4's `BSTriShape`s), with their textures (diffuse, normal, glow, specular;
+  Fallout 4's through its `.bgsm` / `.bgem` material files). Weapons, armour and clothes, creatures and
+  people, faces and hair, objects and map pieces are sorted into kinds, and named as the game names them
+  (the `FULL` names of the plugins' records, the localized string tables included: e.g. "Iron Armor
+  (female)", a face by its person). Creatures and people can be posed on the Pose tab with the game's
+  animations: Fallout 3 / New Vegas's `.kf` files, Skyrim's and Fallout 4's Havok `.hkx` files, on the
+  skeleton the model stands on. Collect copies a model's mesh, textures, material files, skeleton and
+  animations (with its name), so the copy needs no game. Checked only on synthetic files so far.
 
 - **Posing Unreal 4/5 models** (Returnal, Borderlands 3, Wonderlands, Borderlands 4): a skeletal
   mesh can be posed on the Pose tab with every `AnimSequence` made for its `Skeleton` asset. The
@@ -457,7 +474,10 @@ read it; the archive keys and the bundled file lists are copied from
 MNDX root follow [CascLib](https://github.com/ladislav-zezula/CascLib)'s notes by Ladislav Zezula, the
 [wowdev.wiki CASC page](https://wowdev.wiki/CASC) and the [marisa-trie](https://github.com/s-yata/marisa-trie) layout;
 its M3 models follow the m3addon / [m3studio](https://github.com/Solstice245/m3studio) `structures.xml` description
-(Florian Köberle, NiNtoxicated, Talv, Solstice245 and others). Dark STL is an independent
+(Florian Köberle, NiNtoxicated, Talv, Solstice245 and others). The Bethesda formats (BSA, BA2, NIF, KF,
+plugins and string tables) follow the [NifTools](https://github.com/niftools/nifxml) `nif.xml`, the
+[UESP](https://en.uesp.net/wiki/Skyrim_Mod:Mod_File_Format) file format pages and
+[Material Editor](https://github.com/ousnius/Material-Editor) by ousnius (the `.bgsm`/`.bgem` layout). Dark STL is an independent
 reimplementation and contains no code or data from the games; you need your own copies.
 
 The page bundles [Preact](https://preactjs.com) (MIT), [htm](https://github.com/developit/htm)
