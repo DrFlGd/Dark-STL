@@ -176,6 +176,7 @@ export const GAME_NOTES = {
   "Grand Theft Auto V": "Choose the install folder as it is (the one with GTA5.exe): the models are read from its .rpf archives. The first time, Dark STL looks for the archive keys in GTA5.exe (this takes a while, once) and keeps them in its settings. Files exported with OpenIV or CodeWalker (.ydr, .ydd, .yft with their .ytd) work too.",
   "DOOM Eternal": "Choose its install folder as it is: the models are read from the .resources and .streamdb files in base (the first scan reads through them once). Its files are compressed with Oodle: Dark STL uses the game's own copy (oo2core_8_win64.dll beside DOOMEternalx64vk.exe).",
   "DOOM: The Dark Ages": "Choose its install folder as it is: the models are read from the .resources and .streamdb files in base (the first scan reads through them once). Its files are compressed with Oodle, which the game doesn't ship as a separate file: Dark STL uses DOOM Eternal's copy when Eternal is installed beside it in the same Steam library; otherwise point Settings › Game tools › Oodle at an oo2core_9_win64.dll (or Eternal's oo2core_8_win64.dll).",
+  "StarCraft II": "Choose its install folder as it is (the one with .build.info and SC2Data): the models are read straight from the game's storage, nothing to extract (the first scan reads its file list once). A folder extracted with CascView or CASC Explorer that kept the mods\\... folders works too.",
 };
 
 /** First start: no game folders yet. Each game Dark STL reads is a tile; clicking one says what to choose for it. */

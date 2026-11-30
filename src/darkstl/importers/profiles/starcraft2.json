@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "name": "StarCraft II",
+  "short": "SC2",
+  "engine": "sc2",
+  "recognise": {
+    "files": ["SC2Data", "StarCraft II.exe", "Support64/SC2Switcher_x64.exe"],
+    "products": ["s2"]
+  },
+  "mods": ["core", "liberty", "libertymulti", "swarm", "swarmmulti", "void", "voidmulti", "challenges",
+           "libertycampaign", "libertystory", "swarmcampaign", "swarmstory", "voidcampaign", "voidstory",
+           "voidprologue", "novastoryassets", "novacampaign", "war3", "starcoop"],
+  "locale": "enus",
+  "groups": {
+    "campaign": ["libertystory", "libertycampaign", "swarmstory", "swarmcampaign", "voidstory", "voidcampaign",
+                 "voidprologue"],
+    "Nova": ["novastoryassets", "novacampaign"],
+    "Co-op": ["starcoop", "coop"],
+    "Warcraft III": ["war3"]
+  },
+  "sc2": {"unit": 1.0, "team_colour": [140, 140, 150]},
+  "textures": {"normal_green": null}
+}

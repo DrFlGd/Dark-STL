@@ -400,3 +400,39 @@ def test_every_texture_of_doom_eternal(home, tmp_path):  # noqa: F811
     synth_idtech.eternal_install(root)
     t = keep_every_texture_and_uninstall(home, root)
     assert t["listed"] == 3
+
+
+def test_starcraft2_from_its_storage(home, packages, tmp_path):  # noqa: F811
+    """StarCraft II's models (read from its CASC storage), their textures, the .m3a animations that pose them and
+    their in-game names come along, as copies of the files or as packages. The albedo (team colour mixed in) and
+    normal maps (turned from DXT5nm) are kept as pictures, so not every texture is a DDS file."""
+    import synth_sc2
+
+    from darkstl.importers.sc2 import store as sc2store
+
+    root = tmp_path / "StarCraft II"
+    synth_sc2.install(root)
+    try:
+        before, after, _plan = collect_and_uninstall(home, root, packages=packages, dds=False)
+    finally:
+        sc2store.forget()
+    assert any("Walk" in shown[0][0]["animations"] for shown in before.values()), "the .m3a's sequence"
+    assert_same(before, after)
+    again = _service(home, "cache3")  # the game is no longer in the library: its copy names the marine
+    wait(again, again.load_folders().id)
+    items = again.call("models_query", {"game": "StarCraft II", "limit": 1000})["items"]
+    assert "Space Marine" in {i.get("game_name") for i in items}, [(i["label"], i.get("game_name")) for i in items]
+
+
+def test_every_texture_of_starcraft2(home, tmp_path):  # noqa: F811
+    import synth_sc2
+
+    from darkstl.importers.sc2 import store as sc2store
+
+    root = tmp_path / "StarCraft II"
+    synth_sc2.install(root)
+    try:
+        t = keep_every_texture_and_uninstall(home, root, dds=False)
+    finally:
+        sc2store.forget()
+    assert t["listed"] == 4

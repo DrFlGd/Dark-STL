@@ -11,7 +11,7 @@ const SHORT = {
   "Tiny Tina's Wonderlands": "TTW", "Borderlands 4": "BL4", "Returnal": "RET",
   "Grand Theft Auto III": "GTA3", "Grand Theft Auto: Vice City": "GTVC", "Grand Theft Auto: San Andreas": "GTSA",
   "Grand Theft Auto IV": "GTA4", "Grand Theft Auto V": "GTA5",
-  "DOOM Eternal": "DE", "DOOM (2016)": "D16", "DOOM: The Dark Ages": "TDA",
+  "DOOM Eternal": "DE", "DOOM (2016)": "D16", "DOOM: The Dark Ages": "TDA", "StarCraft II": "SC2",
 };
 
 export const gameShort = (name) => SHORT[name] || (name || "?").split(/\s+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 3).toUpperCase();
@@ -33,6 +33,10 @@ const DRAW = {
   "Map Pieces": html`<path d="M3.5 6.5 9 4l6 2.5L20.5 4v13.5L15 20l-6-2.5-5.5 2.5z" /><path d="M9 4v13.5M15 6.5V20" />`,
   Models: null,
   Vehicles: html`<path d="M3.5 15.5v-3l2-4.5h11l3 4.5v3z" /><path d="M3.5 12.5h17" /><circle cx="7.5" cy="16.5" r="1.8" /><circle cx="16.5" cy="16.5" r="1.8" />`,
+  Buildings: html`<path d="M4 20.5V10l8-5.5 8 5.5v10.5z" /><path d="M10 20.5v-5h4v5" /><path d="M3 20.5h18" />`,
+  Portraits: html`<rect x="4" y="3.5" width="16" height="17" rx="1.5" /><circle cx="12" cy="10" r="2.8" /><path d="M7 20.5v-1.5a5 5 0 0 1 10 0v1.5" />`,
+  Props: html`<path d="M5 19.5 7.5 9l5-4.5 5 3.5 1.5 11.5z" /><path d="M7.5 9l5 3 5-4M12.5 12v7.5" />`,
+  Effects: html`<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8" />`,
 };
 
 /** The icon of a kind of model (a category). */

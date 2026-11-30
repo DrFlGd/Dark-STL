@@ -49,6 +49,7 @@ importer and registering it in `importers/__init__.py`:
 | RenderWare (GTA III, Vice City, San Andreas) | `.img` archives (with `.dir`, or `VER2`) read in place, `.dff` models (parts placed by frames, skins, vehicles with their wheels copied to every axle and their colours from `carcols.dat` as variants), `.txd` textures (DXT, paletted and raw rasters), `.ifp` animations for peds, `.ide`/`.ipl`/`.gxt` for kinds, areas and vehicle names. Per-game differences are JSON profiles in `importers/profiles/` (`gta3`, `gtavc`, `gtasa`), read by the shared profile loader. See Reading Grand Theft Auto files | Synthetic files (0.50.0) |
 | RAGE (GTA V, then GTA IV) | GTA V: `.rpf` v7 archives (open, AES, NG, nested) with keys found in the user's `GTA5.exe`, RSC7 resources in the original and the Enhanced layouts: `.ydr` drawables, `.ydd` ped components (each ped an outfit), `.yft` vehicles with their wheels, `.ytd` textures, `.ycd` animations, names from `.gxt2` and the `.meta` lists. GTA IV (and its episodes): IMG3 archives with the key found in `GTAIV.exe`, RSC5 `.wdr`, `.wdd` (outfits), `.wft` (vehicles with their wheels), `.wtd`, names from the `.ide` files and `.gxt` | Synthetic files (0.51.0 GTA V, 0.52.0 GTA IV) |
 | id Tech 6/7/8 (DOOM, DOOM Eternal, DOOM: The Dark Ages) | `.resources` containers (IDCL; DOOM 2016's `.index`) and `.streamdb` with the game's Oodle, BIM textures, `.lwo` static and `.md6mesh` skinned models, `.md6skl` skeletons, `.md6anim` animations, `material2` decls. See Reading id Tech 6/7/8 files | DOOM Eternal (0.53.0) and DOOM: The Dark Ages (0.54.0) built, synthetic files only; DOOM 2016 waits on Jerred's sample files |
+| StarCraft II | The Battle.net install's CASC storage read in place (`.build.info`, build config, encoding file, local indexes, `data.###` with BLTE frames, the MNDX root and its MAR name dictionaries), or CascView / CASC Explorer folders: `.m3` models (regions as parts, standard and composite materials, bones, skin weights), `.m3a` animations, `.dds`/`.tga` textures, names from `GameStrings.txt` and the data catalogs. See Reading StarCraft II files | Synthetic files only (0.56.0) |
 
 An importer implements `can_open` and `load`, and optionally `scan` (to list its models in a
 folder), `detect_game`, `variants` (files holding several models) and `describe`.
@@ -842,6 +843,125 @@ Risks: Oodle for The Dark Ages (no DLL in its folder; Eternal's, found beside it
 models aren't read; BCPack entries (consoles) are skipped; id's unit and the normal-map
 green direction are confirmed on the first real files; DOOM 2016 depends on samples.
 
+### Reading StarCraft II files
+
+Requested by Jerred on 2026-11-30; built in 0.56.0 by one importer, `importers/sc2/`, with the CASC
+layer in its own modules (`formats/casc.py`, `formats/blte.py`, `formats/mndx.py`) so other
+Blizzard games can share it later. The layouts were worked out from CascLib's notes (Ladislav
+Zezula: the storage and the MNDX root), the wowdev.wiki CASC page, the marisa-trie 0.2 layout
+(Susumu Yata: the MAR dictionaries are marisa tries) and m3addon / m3studio's `structures.xml`
+(the M3 structures and the size of every version, which `test_sc2` checks); no code is copied.
+Checked only on synthetic files so far.
+
+**Storage.** `.build.info` (install root) is a `|`-separated table whose first line names the
+columns (`Build Key!HEX:16`); the active row of product `s2` gives the build key. The build
+config (`SC2Data/config/<k[0:2]>/<k[2:4]>/<k>`, `key = value` text) gives the root file's content
+key (`root`) and the encoding file's content and encoded keys (`encoding`). The encoding file
+(BLTE; big-endian header `EN`, version, key sizes, page sizes in KB, page counts, ESpec block size)
+maps content keys to encoded keys: a table of each page's first key, then pages of entries (key
+count, 40-bit size, content key, encoded keys); a page is read when a key in it is asked for. The
+local indexes `SC2Data/data/<bucket><version>.idx` (the newest of each of the 16 buckets; version
+7: 9-byte keys, 40-bit big-endian locations with the archive number above 30 offset bits, 32-bit
+sizes, entries from 0x28) say where each encoded key is in `data.###`, where a 30-byte header
+(the reversed key, the size, flags, checksums) precedes the file. **BLTE**: `BLTE`, a big-endian
+header size (0: one frame, no table), a flags byte, a 24-bit frame count and per frame its stored
+and full size and MD5; each frame starts with its mode: `N` stored, `Z` zlib, `F` nested; `E`
+(encrypted) frames aren't read and say so (StarCraft II hardly uses them).
+
+**MNDX root.** `MNDX`, header and format versions (two build numbers after them in header
+version 2), the MAR infos' offset, count (3) and size (20), the CKey entries' offset and count,
+the number of distinct names and the entry size (24). Each MAR file is `MAR\0` and a marisa
+trie: bit vectors (`louds`, `terminal`, `link`: words, bit count, count of ones, rank and select
+indexes, which Dark STL works out again with numpy), the nodes' label bytes, the high bits of
+longer labels' link numbers (a packed integer vector), a tail (the longer labels, null-ended
+text or bytes with end bits) or, when the tail is empty, a second trie holding them backwards;
+then a cache, the root's child count and a configuration word. Every name is read by walking the
+trie (a name's number is its terminal node's rank). MAR 0 holds the packages
+(`mods/liberty.sc2mod/base.sc2assets`), MAR 1 the names inside a package, MAR 2 the full names;
+the CKey entries (flags with the package number in the low 24 bits and 0x80000000 on a name's last
+entry, content key, size) come grouped per name of MAR 1. A full name is split at the longest
+package it starts with and looked up in MAR 1, and the group's entry of that package gives its
+content key. The list of names is kept in the importer's cache per build.
+
+**Mods.** Files live in mods (`mods/<name>.sc2mod/`) and campaigns (`campaigns/<name>.sc2campaign/`):
+`base.sc2assets/Assets/...` (models, textures), `base.sc2data/GameData/*.xml` (the data
+catalogs), `<locale>.sc2data/LocalizedData/GameStrings.txt`. The profile (`starcraft2.json`) lists
+the load order (core, liberty, libertymulti, swarm, swarmmulti, void, voidmulti, then the campaign
+mods); mods it doesn't name come after, campaigns last. A model's texture (an asset path in its
+material layer) is found in the model's own mod first, then in the mods before it, newest first,
+then anywhere else; by file name when the path isn't found. When several mods hold the same model
+the newest multiplayer mod's copy is listed (campaign mods list the models only they have). The
+mods' `DocumentInfo` dependencies aren't read: the profile's order stands for them.
+
+**M3 models.** An `MD34` header (tag index offset and count, the model reference) and a tag index
+(tag stored backwards, offset, count, structure version); every list is a reference (count,
+section, flags). Read: `MODL` versions 20-30 (vertex flags, vertices, divisions, bone lookup, bones,
+material references and standard and composite materials, bone rests, sequences); vertices as the
+flags lay them out (position floats; 2 or 4 weight and lookup bytes; normal and tangent bytes
+scaled to -1..1; colour; UVs as 16-bit integers times the region's `uv_multiply / 32768` (16 before
+`REGN` version 5, i.e. 1/2048) plus its offset, or float UVs); the first division's faces (relative to
+each region's first vertex from `REGN` version 3) and regions (each a part; placeholder regions left
+out); `BAT_` gives each region its material reference. Positions are taken as metres (Z up, as the
+game keeps them; `sc2.unit` in the profile changes it), with the winding checked against the normals.
+**Skin**: a vertex's lookups index its region's slice of the bone lookup, weights /255; vertices
+without weights follow the region's first bone. **Skeleton**: `BONE` (name, parent, flags, the
+default location, rotation and scale, each an animatable value with an animation id); `IREF` holds
+each bone's inverse bind matrix (four columns), inverted for the bind pose.
+
+**Animations.** A `SEQS` (name, start and end in milliseconds) is played by the `STG_` of the same
+number, whose `STC_` collections map animation ids to key tracks (`anim_refs`: type in the high 16
+bits, index in the low: `SD3V` vectors, `SD4Q` quaternions, times in milliseconds). A bone's
+location, rotation and scale are keyed by their ids; a bone a sequence doesn't key keeps its
+default. Sequences are sampled at 30 frames a second, linearly (rotations blended and normalised).
+`.m3a` files are M3 files holding only sequences: those in the model's folder and the one above
+whose tracks key the model's bones are added to its list (`Walk (Marine_Walk)` when a name repeats).
+
+**Materials and textures.** A standard material's layers name its textures: `diff` → albedo,
+`norm` → normal, `spec` → specular; decal, emissive, gloss, environment and the rest are listed in
+the material's details. A composite material takes its first section's. Textures are `.dds` (BC1,
+BC3, BC5, uncompressed) or `.tga`. An opaque material's albedo keeps the team-colour mask in its
+alpha: the profile's neutral team colour is mixed in there, shaded by the picture, so those parts
+aren't black or white. Normal maps kept DXT5nm style (X in alpha, Y in green, red flat) are turned
+into ordinary ones; their green direction is left to the app's detection until it is checked on a
+flat sample (`textures.normal_green` in the profile sets it). These two are kept in packages as
+pictures (PNG) under their own names (`<path> (team colour)`, `<path> (normal)`); every other
+texture as the game's DDS.
+
+**Names.** `GameStrings.txt` of every mod, in load order (`Unit/Name/Marine=Marine`), joined to
+models through the data: `ModelData.xml` (`<CModel id><Model value="Assets\Units\...\X.m3">`: model
+ids and their files), `ActorData.xml` (`<CActorUnit id unitName><Model value>`: which unit shows
+which model; `Portrait`) and the units. A model's name is its unit's (the file's own name standing
+for the model id when the data doesn't list it); portraits are named "<unit> (portrait)".
+
+**Catalog.** `Assets/Units/<Race>/...` → Characters, grouped by race, with campaign, Nova and Co-op
+mods' units in groups of their own (`Terran (Nova)`); `Assets/Buildings/<Race>/...` → Buildings;
+`*Portrait*.m3` and `Assets/Portraits/...` → Portraits; `Assets/Doodads/<Tileset>_<Name>/...` →
+Props, by tileset; `Assets/Effects/...` → Effects; terrain and cliffs → Map Pieces; the rest →
+Objects by folder. `_LOD`, `_Low` and placeholder copies are hidden by default. A folder is
+StarCraft II when it has `.build.info` naming product `s2`, an `SC2Data` folder, or `mods`/
+`campaigns` folders holding `.sc2mod`/`.sc2campaign` folders (an extraction), or sits inside one.
+
+**Collect and packages.** Packages hold the mesh, skeleton, weights, materials, textures and the
+sampled sequences (the model's and its `.m3a`s'). *Game files* writes each file a model reads out
+of the storage under its own path (`SC2Data/mods/...`): the model, every texture its materials
+name, the `.m3a` files that pose it, and its name in the game in a small
+`<model>.darkstl-name.json` beside it (rather than the whole `GameStrings.txt` and catalogs), so
+the copy opens, poses and is named without the game.
+
+**Layout.** `importers/sc2/`: `formats/` (`blte.py`, `casc.py` the storage, `mndx.py` the root and
+MAR tries, `m3.py` the structures by version, vertices, models, sequences), `games.py` (the profile:
+recognising, mod order, groups, locale, unit, team colour, normal green), `store.py` (names → the
+storage or loose files, mod priority, asset lookup), `catalog.py`, `materials.py`, `animation.py`,
+`names.py` and `__init__.py`.
+
+**Not done / risks.** Everything is checked on byte-built files only: the first real install may
+show differences in the MNDX header or MAR layout (a version word after `MAR\0` is allowed for), the
+index header, or the encoding pages. Encrypted (`E`) BLTE frames are skipped. MD33 (beta) models,
+particle systems, ribbons, attachments, physics, cloth and the non-standard materials (displacement,
+terrain, volume, creep, reflection, lens flare) aren't read; a region uses its first batch's
+material; only bones' location, rotation and scale are animated (no material or visibility tracks);
+the unit size and normal-map green are to be confirmed on real files.
+
 ### Step 1: even vertex spacing
 
 Two methods, both in the app and the command line:
@@ -1106,6 +1226,10 @@ src/darkstl/
                 models, skeletons, animations, decls), games.py (per-game profiles), store.py (a
                 game's index of live resources, or a collected copy), materials.py (material2 decls
                 -> texture roles), catalog.py, animation.py (poses): DOOM Eternal, The Dark Ages
+    sc2/        StarCraft II: formats/ (BLTE, the CASC storage, the MNDX root and its MAR tries, M3
+                models and .m3a), games.py (the profile), store.py (names -> storage or loose files, mod
+                order), materials.py (layers -> roles, team colour, DXT5nm normals), catalog.py,
+                animation.py (sequences -> poses), names.py (GameStrings and the data catalogs)
   geometry/     TriMesh, subdivision, isotropic remesh, UV seam matching, closest-point queries,
                 displacement, room.py (room around thin parts, thickness, keeping thin parts from
                 clipping), intersect.py (triangles passing through each other)
@@ -1164,14 +1288,16 @@ Each release's notes are in [releases/](releases/).
 | 0.43 to 0.49 | The build-out after the November 2026 review: the model page in work order and the Model Painter handoff, in-game names and one search across games, the Clean tab, thin parts kept safe and the Thickness view, posing freedom, Library II, game profiles, any Unreal 4/5 game, FBX |
 | 0.50 to 0.54 | Grand Theft Auto III, Vice City, San Andreas, IV and V; DOOM Eternal and DOOM: The Dark Ages |
 | 0.55 | Finish, Cut and the painted 3MF moved to Model Painter (Phase 8) |
+| 0.56 | StarCraft II, straight from its CASC storage (Phase 9) |
 
 ### Where things stand (2026-11-09)
 
-- **Done:** Finish, Cut and the painted 3MF moved to Model Painter in 0.55.0 (Phase 8).
+- **Done:** Finish, Cut and the painted 3MF moved to Model Painter in 0.55.0 (Phase 8); StarCraft II
+  in 0.56.0 (Phase 9, synthetic files only).
 - **Next:** in-game names for the RE Engine games.
 - **Waiting on Jerred:** DOOM (2016) and DOOM VFR need sample files from the game; the mobile and
   console versions of GTA wait for his go-ahead; the checks on his own installs in Phase 1 (Cyberpunk
-  2077, Returnal's first-person models, Grand Theft Auto, the DOOM games, the RE Engine games) and
+  2077, Returnal's first-person models, Grand Theft Auto, the DOOM games, StarCraft II, the RE Engine games) and
   Library II on his libraries.
 
 ### Phase 0: foundations (the first pull request)
@@ -1349,6 +1475,15 @@ The plan is in Reading id Tech 6/7/8 files above.
 - [ ] DOOM (2016) and DOOM VFR: their `.index`/`.resources`/`.patch` and the older layouts, from
       Jerred's samples (the next free version once they arrive)
 - [ ] Check each on Jerred's installs
+
+### Phase 9: StarCraft II
+
+The plan and formats are in Reading StarCraft II files above.
+
+- [x] CASC storage with BLTE (raw, zlib) and the MNDX root; loose CascView folders; M3 models, `.m3a`
+      animations, textures, team colour, names, catalog, Collect and packages (0.56.0; synthetic files only)
+- [ ] Check on Jerred's install: the MNDX and index layouts, units' size, the normal maps' green direction
+- [ ] Heroes of the Storm on the same CASC and M3 readers (its own profile and mods)
 
 ### Phase 8: print finishing handed to Model Painter
 
