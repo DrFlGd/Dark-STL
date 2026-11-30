@@ -23,7 +23,7 @@ EXCLUDES = ["pyvista.plotting", "pyvista.trame", "pyvista.examples", "pyvista.de
 
 # pyamg (the multigrid solver for integrating normal maps on the mesh) and ONNX Runtime (optional
 # AI upscaling models, DirectML build on Windows) are imported only when used, so name them here.
-OPTIONAL = [m for m in ("pyamg", "onnxruntime") if importlib.util.find_spec(m)]
+OPTIONAL = [m for m in ("pyamg", "onnxruntime", "lz4") if importlib.util.find_spec(m)]
 a = Analysis([str(HERE / "main.py")], datas=collect_data_files("darkstl"),
              hiddenimports=collect_submodules("darkstl") + [x for m in OPTIONAL for x in collect_submodules(m)],
              excludes=EXCLUDES)

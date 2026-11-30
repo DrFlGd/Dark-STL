@@ -1,0 +1,52 @@
+{
+  "format": 1,
+  "name": "Fallout 4",
+  "short": "FO4",
+  "engine": "bethesda",
+  "recognise": {
+    "files": [
+      "Fallout4.exe",
+      "Fallout4VR.exe",
+      "Data/Fallout4.esm"
+    ]
+  },
+  "plugins": [
+    "Fallout4.esm",
+    "DLCRobot.esm",
+    "DLCworkshop01.esm",
+    "DLCCoast.esm",
+    "DLCworkshop02.esm",
+    "DLCworkshop03.esm",
+    "DLCNukaWorld.esm",
+    "DLCUltraHighResolution.esm"
+  ],
+  "archives": {
+    "type": "ba2",
+    "base": [
+      "Fallout4 - "
+    ]
+  },
+  "language": "en",
+  "bethesda": {
+    "stream": 130,
+    "unit": 0.0142875,
+    "actors": [
+      "meshes/actors"
+    ],
+    "skeleton": [
+      "characterassets/skeleton.nif"
+    ],
+    "skeleton_female": [],
+    "havok_skeleton": [
+      "characterassets/skeleton.hkx"
+    ],
+    "animations": [
+      "animations"
+    ],
+    "human": "meshes/actors/character",
+    "animation_format": "hkx"
+  },
+  "textures": {
+    "normal_green": null
+  }
+}

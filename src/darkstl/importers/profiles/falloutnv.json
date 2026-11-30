@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "name": "Fallout: New Vegas",
+  "short": "FNV",
+  "engine": "bethesda",
+  "recognise": {
+    "files": [
+      "FalloutNV.exe",
+      "Data/FalloutNV.esm"
+    ]
+  },
+  "plugins": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm",
+    "CaravanPack.esm"
+  ],
+  "archives": {
+    "type": "bsa",
+    "base": [
+      "Fallout - ",
+      "Update.bsa"
+    ]
+  },
+  "language": "english",
+  "bethesda": {
+    "stream": 34,
+    "unit": 0.0142875,
+    "actors": [
+      "meshes/creatures",
+      "meshes/characters"
+    ],
+    "skeleton": [
+      "skeleton.nif"
+    ],
+    "skeleton_female": [],
+    "havok_skeleton": [],
+    "animations": [
+      ""
+    ],
+    "human": "meshes/characters/_male",
+    "animation_format": "kf"
+  },
+  "textures": {
+    "normal_green": null
+  }
+}

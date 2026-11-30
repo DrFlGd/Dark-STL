@@ -12,7 +12,7 @@ export function About() {
   <div class="pages"><div class="library-settings about-page">
     <section class="ls-section">
       <h2>What it does</h2>
-      <p>Dark STL lists the models in your games (FromSoftware's, Cyberpunk 2077, the RE Engine games, Borderlands, Returnal, Grand Theft Auto III, Vice City, San Andreas, IV and V, DOOM Eternal, DOOM: The Dark Ages and StarCraft II) by game and kind, lets you file, tag and search them, shows them with their textures, cleans them up, and raises their detail for printing in two steps:</p>
+      <p>Dark STL lists the models in your games (FromSoftware's, Cyberpunk 2077, the RE Engine games, Borderlands, Returnal, Grand Theft Auto III, Vice City, San Andreas, IV and V, DOOM Eternal, DOOM: The Dark Ages, StarCraft II, Fallout 3, New Vegas, Fallout 4 and Skyrim) by game and kind, lets you file, tag and search them, shows them with their textures, cleans them up, and raises their detail for printing in two steps:</p>
       <ol class="how-list">
         <li><b>Even out the vertices.</b> Game models put few vertices on large flat areas and many on small details. Dark STL spreads the number of vertices you choose evenly over the surface, so detail can go anywhere.</li>
         <li><b>Raise the texture detail.</b> The game paints fine relief (scratches, engravings, stitching, scales) into its normal maps. Dark STL turns that into height and moves each vertex by it.</li>
@@ -33,6 +33,7 @@ export function About() {
         Grand Theft Auto IV models (.wdr, .wdd, .wft with .wtd textures) are read the same way from the game's .img archives, opened with the key in your own GTAIV.exe, the episodes' models with them.
         DOOM Eternal (id Tech 7) and DOOM: The Dark Ages (id Tech 8) models, textures, skeletons and animations are read straight from the games' .resources containers and .streamdb files.
         StarCraft II models (.m3), their textures and animations (.m3a) are read straight from the game's CASC storage, or from a folder extracted with CascView; units, buildings, portraits and doodads are sorted by race and named as the game names them.
+        Fallout 3, New Vegas, Fallout 4 and Skyrim models (.nif), their textures and material files are read straight from the game's archives (.bsa, .ba2) or loose files, posed with the game's animations (.kf, .hkx), and named as the game's plugins name them.
         Each game is read by its own importer, so more games can be added; generating and exporting work the same for all of them.</p>
       <p class="muted">Dark STL needs your own copies of the games. It contains no code or data from them.</p>
     </section>

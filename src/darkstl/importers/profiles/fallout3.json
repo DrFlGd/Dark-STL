@@ -1,0 +1,48 @@
+{
+  "format": 1,
+  "name": "Fallout 3",
+  "short": "FO3",
+  "engine": "bethesda",
+  "recognise": {
+    "files": [
+      "Fallout3.exe",
+      "Data/Fallout3.esm"
+    ]
+  },
+  "plugins": [
+    "Fallout3.esm",
+    "Anchorage.esm",
+    "ThePitt.esm",
+    "BrokenSteel.esm",
+    "PointLookout.esm",
+    "Zeta.esm"
+  ],
+  "archives": {
+    "type": "bsa",
+    "base": [
+      "Fallout - "
+    ]
+  },
+  "language": "english",
+  "bethesda": {
+    "stream": 34,
+    "unit": 0.0142875,
+    "actors": [
+      "meshes/creatures",
+      "meshes/characters"
+    ],
+    "skeleton": [
+      "skeleton.nif"
+    ],
+    "skeleton_female": [],
+    "havok_skeleton": [],
+    "animations": [
+      ""
+    ],
+    "human": "meshes/characters/_male",
+    "animation_format": "kf"
+  },
+  "textures": {
+    "normal_green": null
+  }
+}
