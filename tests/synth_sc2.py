@@ -17,112 +17,209 @@ from darkstl.importers.sc2.formats import m3 as M
 from darkstl.textures import dds
 
 # ---------------------------------------------------------------------------
-# MAR (marisa-trie LOUDS) dictionaries
+# MAR (marisa-trie LOUDS) dictionaries, built the way the marisa-trie library builds them (its 0.2 layout, which
+# Blizzard's MNDX root keeps and CascLib reads as TFileNameDatabase): a chain of tries, the first of the names,
+# each next one of the previous one's longer labels backwards, the last one's longer labels in a tail; children
+# in weight order; terminal flags in the first trie only; 64-bit words, rank and select indexes and the lookup
+# cache as marisa writes them. Written from marisa's description of the layout, not from the reader here.
+
+TEXT_TAIL, BINARY_TAIL = 0x1000, 0x2000
+LABEL_ORDER, WEIGHT_ORDER = 0x10000, 0x20000
+NORMAL_CACHE = 0x200
+MAR_MODES = {  # mode: (tries, tail, node order)
+    "marisa": (3, TEXT_TAIL, WEIGHT_ORDER),  # marisa's defaults, as Blizzard's dictionaries are built
+    "tail": (1, TEXT_TAIL, WEIGHT_ORDER),  # the longer labels of the names' trie straight in a tail
+    "next": (2, TEXT_TAIL, WEIGHT_ORDER),
+    "deep": (4, TEXT_TAIL, WEIGHT_ORDER),
+    "binary": (3, BINARY_TAIL, WEIGHT_ORDER),
+    "label": (3, TEXT_TAIL, LABEL_ORDER),
+}
 
 
 def _vec(b: bytes) -> bytes:
     return struct.pack("<Q", len(b)) + b + b"\0" * (-len(b) % 8)
 
 
-def _bitvec(bits: list[bool]) -> bytes:
-    arr = np.packbits(np.array(bits, np.uint8), bitorder="little").tobytes() if bits else b""
-    arr += b"\0" * (-len(arr) % 8)
-    ranks = b"\0" * (12 * (len(bits) // 512 + 1)) if bits else b""  # rank index: skipped by the reader
-    return _vec(arr) + struct.pack("<II", len(bits), sum(bits)) + _vec(ranks) + _vec(b"") + _vec(b"")
+def _bitvec(bits: list[bool] | None, select0: bool = False, select1: bool = False, index: bool = True) -> bytes:
+    """A marisa bit vector; ``None`` one never built (all its vectors empty, as the tries after the first keep
+    their terminal flags); ``index`` False one whose rank index wasn't built (a binary tail's end flags)."""
+    if bits is None:
+        return _vec(b"") + struct.pack("<II", 0, 0) + _vec(b"") * 3
+    n = len(bits)
+    words = np.packbits(np.array(bits, np.uint8), bitorder="little").tobytes() if bits else b""
+    words += b"\0" * (-len(words) % 8)
+    ones = np.concatenate([[0], np.cumsum(np.array(bits, np.int64))]) if bits else np.zeros(1, np.int64)
+    ranks = []
+    for block in range(n // 512 + (1 if n % 512 else 0) + 1):
+        base = int(ones[min(block * 512, n)])
+        rel = [int(ones[min(block * 512 + k * 64, n)]) - base for k in range(1, 8)]
+        lo = rel[0] | rel[1] << 7 | rel[2] << 15 | rel[3] << 23
+        hi = rel[4] | rel[5] << 9 | rel[6] << 18
+        ranks.append(struct.pack("<III", base, lo & 0xFFFFFFFF, hi))
+    sel0, sel1, z, o = [], [], 0, 0
+    for i, b in enumerate(bits):
+        if b:
+            if o % 512 == 0:
+                sel1.append(i)
+            o += 1
+        else:
+            if z % 512 == 0:
+                sel0.append(i)
+            z += 1
+    pack = lambda xs: struct.pack(f"<{len(xs) + 1}I", *xs, n)  # noqa: E731 - the bit count ends each
+    return (_vec(words) + struct.pack("<II", n, sum(bits)) + _vec(b"".join(ranks) if index else b"")
+            + _vec(pack(sel0) if select0 else b"") + _vec(pack(sel1) if select1 else b""))
 
 
 def _flat(values: list[int]) -> bytes:
     size = max((v.bit_length() for v in values), default=0)
     bits = [bool(v >> k & 1) for v in values for k in range(size)]
-    units = np.packbits(np.array(bits, np.uint8), bitorder="little").tobytes() if bits else b""
-    units += b"\0" * (-len(units) % 8)
-    return _vec(units) + struct.pack("<IIQ", size, (1 << size) - 1, len(values))
+    words = np.packbits(np.array(bits, np.uint8), bitorder="little").tobytes() if bits else b""
+    words += b"\0" * (-len(words) % 8)
+    if values and not words:
+        words = b"\0" * 8  # marisa keeps one word for values that are all 0
+    return _vec(words) + struct.pack("<IIQ", size, (1 << size) - 1 if size else 0, len(values))
 
 
-class _Node:
-    def __init__(self, label: bytes = b""):
-        self.label = label
-        self.children: dict[int, _Node] = {}
-        self.terminal = False
-        self.key: bytes | None = None
-
-
-def _char_trie(keys: list[bytes]) -> _Node:
-    root = _Node()
-    for k in keys:
-        n = root
-        for c in k:
-            n = n.children.setdefault(c, _Node(bytes([c])))
-        n.terminal, n.key = True, k
-    return root
-
-
-def _compress(n: _Node) -> None:
-    for c, child in list(n.children.items()):
-        while len(child.children) == 1 and not child.terminal:
-            (only,) = child.children.values()
-            only.label = child.label + only.label
-            child = only
-        n.children[c] = child
-        _compress(child)
-
-
-def _bfs(root: _Node) -> list[_Node]:
-    order = [root]
-    for n in order:
-        order.extend(n.children[c] for c in sorted(n.children))
-    return order
-
-
-def trie(keys: list[bytes], mode: str = "tail") -> tuple[bytes, dict[bytes, int], dict[bytes, int]]:
-    """A LOUDS trie of ``keys`` (``mode``: ``tail`` longer labels in a text tail, ``next`` in a trie of their
-    reversed text, ``plain`` one byte per node). Returns its bytes, each key's number and each key's node."""
-    root = _char_trie(sorted(set(keys)))
-    if mode != "plain":
-        _compress(root)
-    order = _bfs(root)
-    ids = {id(n): i for i, n in enumerate(order)}
-    louds = [True, False]
-    for n in order:
-        louds += [True] * len(n.children) + [False]
-    terminal = [n.terminal for n in order]
-    link = [len(n.label) > 1 for n in order]
-    labels = [n.label for n in order if len(n.label) > 1]
-    link_ids: dict[bytes, int] = {}
-    tail = b""
-    nxt = b""
-    if mode == "tail":
-        for lab in labels:
-            if lab not in link_ids:
-                link_ids[lab] = len(tail)
-                tail += lab + b"\0"
-    elif mode == "next" and labels:
-        nxt, _num, nodes = trie([lab[::-1] for lab in labels], "plain")
-        link_ids = {lab: nodes[lab[::-1]] for lab in labels}
-    bases = bytearray()
-    extras = []
-    for n in order:
-        if len(n.label) > 1:
-            lid = link_ids[n.label]
-            bases.append(lid & 0xFF)
-            extras.append(lid >> 8)
+def _tail(strings: list[bytes], mode: int) -> tuple[bytes, list[bool] | None, list[int], int]:
+    """marisa's tail: the labels sorted by their text backwards and written so that one that ends another
+    shares its bytes. Returns the bytes, the end flags (binary tails), each label's offset and the mode."""
+    if mode == TEXT_TAIL and any(b"\0" in x for x in strings):
+        mode = BINARY_TAIL
+    order = sorted(range(len(strings)), key=lambda i: strings[i][::-1])
+    offsets = [0] * len(strings)
+    buf, ends = bytearray(), []
+    last = None
+    for i in reversed(order):
+        cur = strings[i]
+        if last is not None and strings[last].endswith(cur):
+            offsets[i] = offsets[last] + len(strings[last]) - len(cur)
         else:
-            bases.append(n.label[0] if n.label else 0)
-    out = _bitvec(louds) + _bitvec(terminal) + _bitvec(link) + _vec(bytes(bases)) + _flat(extras)
-    out += _vec(tail) + _bitvec([])
-    if mode == "next" and labels:
-        out += nxt
-    out += _vec(b"\0" * 12) + struct.pack("<II", len(root.children), 0)
-    numbers, nodes, k = {}, {}, 0
-    for n in order:
-        if n.terminal:
-            numbers[n.key] = k
-            nodes[n.key] = ids[id(n)]
+            offsets[i] = len(buf)
+            buf += cur
+            if mode == TEXT_TAIL:
+                buf += b"\0"
+            else:
+                ends += [False] * (len(cur) - 1) + [True]
+        last = i
+    return bytes(buf), (ends if mode == BINARY_TAIL else None), offsets, mode
+
+
+class _Built:
+    def __init__(self, data: bytes, terminals: list[int], tries: int, tail_mode: int):
+        self.data, self.terminals, self.tries, self.tail_mode = data, terminals, tries, tail_mode
+
+
+def _marisa_trie(strings: list[bytes], weights: list[float], trie_id: int, tries: int, tail_mode: int,
+                 order: int, nodes_out: dict | None = None) -> _Built:
+    """One trie of the chain (and those after it). ``strings`` are in memory order; the first trie spells them
+    forwards, the others backwards. Returns the bytes and, per string, the node its path ends at."""
+    backwards = trie_id > 1
+    spelt = [x[::-1] if backwards else x for x in strings]
+    keys = sorted(range(len(spelt)), key=lambda i: spelt[i])
+    louds, bases, link = [True, False], [0], [False]
+    terminal_of = [0] * len(spelt)
+    next_strings, next_weights = [], []
+    cache_size = 256 if trie_id == 1 else 1
+    while cache_size < len(set(spelt)) // NORMAL_CACHE:
+        cache_size *= 2
+    cache = [[0, 0, -1.0, None] for _ in range(cache_size)]  # parent, child, weight, link
+    num_l1 = 0
+    queue = [(0, len(keys), 0)]
+    head = 0
+    while head < len(queue):
+        node_id = len(link) - (len(queue) - head)
+        b, e, pos = queue[head]
+        head += 1
+        while b < e and len(spelt[keys[b]]) == pos:
+            terminal_of[keys[b]] = node_id
+            b += 1
+        if b == e:
+            louds.append(False)
+            continue
+        ranges, start, w = [], b, weights[keys[b]]
+        for i in range(b + 1, e):
+            if spelt[keys[i - 1]][pos] != spelt[keys[i]][pos]:
+                ranges.append((start, i, w))
+                start, w = i, 0.0
+            w += weights[keys[i]]
+        ranges.append((start, e, w))
+        if order == WEIGHT_ORDER:
+            ranges.sort(key=lambda r: -r[2])  # stable, as marisa's
+        if node_id == 0:
+            num_l1 = len(ranges)
+        for rb, re_, w in ranges:
+            first = spelt[keys[rb]]
+            end = pos + 1
+            while end < len(first) and all(spelt[keys[j]][end] == first[end] for j in range(rb + 1, re_)):
+                end += 1
+            child = len(bases)
+            slot = ((node_id ^ (node_id << 5) ^ first[pos]) if trie_id == 1 else child) & (cache_size - 1)
+            if w > cache[slot][2]:
+                cache[slot][:3] = [node_id, child, w]
+            if end == pos + 1:
+                bases.append(first[pos])
+                link.append(False)
+            else:
+                bases.append(0)
+                link.append(True)
+                label = first[pos:end]
+                next_strings.append(label[::-1] if backwards else label)  # in memory order
+                next_weights.append(w)
+            queue.append((rb, re_, end))
+            louds.append(True)
+        louds.append(False)
+    louds.append(False)
+    n = len(bases)
+    tail, tail_ends, nxt, links = b"", None, b"", []
+    used_tries, mode = 1, tail_mode
+    if next_strings:
+        if trie_id == tries:
+            tail, tail_ends, links, mode = _tail(next_strings, tail_mode)
+        else:
+            built = _marisa_trie(next_strings, next_weights, trie_id + 1, tries, tail_mode, order)
+            nxt, links, used_tries, mode = built.data, built.terminals, built.tries + 1, built.tail_mode
+    extras = []
+    k = 0
+    for node in range(n):
+        if link[node]:
+            bases[node] = links[k] & 0xFF
+            extras.append(links[k] >> 8)
             k += 1
-    return out, numbers, nodes
+    config = used_tries | mode | order  # marisa writes no cache level in the word
+    cache_bytes = b""
+    for parent, child, w, _ in cache:
+        if child:
+            ex = extras[sum(link[:child])] if link[child] else 0xFFFFFF
+            cache_bytes += struct.pack("<III", parent, child, (bases[child] | ex << 8) & 0xFFFFFFFF)
+        else:
+            cache_bytes += struct.pack("<IIf", 0xFFFFFFFF, 0xFFFFFFFF, np.finfo(np.float32).tiny)
+    terminal = None
+    if trie_id == 1:
+        ends = set(terminal_of)
+        terminal = [i in ends for i in range(n)] + [False]
+    out = _bitvec(louds, select0=trie_id == 1, select1=True) + _bitvec(terminal, select1=True)
+    out += _bitvec(link) + _vec(bytes(bases)) + _flat(extras) + _vec(tail) + _bitvec(tail_ends, index=False)
+    out += nxt + _vec(cache_bytes) + struct.pack("<II", num_l1, config)
+    if nodes_out is not None:
+        nodes_out.update(n=n, terminal=terminal)
+    return _Built(out, terminal_of, used_tries, mode)
 
 
-def mar(keys: list[str], mode: str = "tail") -> tuple[bytes, dict[str, int]]:
+def trie(keys: list[bytes], mode: str = "marisa", weights: list[float] | None = None) \
+        -> tuple[bytes, dict[bytes, int], dict[bytes, int]]:
+    """A marisa dictionary of ``keys`` (``mode``: one of :data:`MAR_MODES`). Returns its bytes, each key's
+    number (the rank of its node among the terminal nodes) and each key's node."""
+    tries, tail_mode, order = MAR_MODES[mode]
+    keys = list(dict.fromkeys(keys))
+    info: dict = {}
+    built = _marisa_trie(keys, weights or [1.0] * len(keys), 1, tries, tail_mode, order, info)
+    ranks = np.concatenate([[0], np.cumsum(info["terminal"])])
+    numbers = {k: int(ranks[node]) for k, node in zip(keys, built.terminals)}
+    return built.data, numbers, dict(zip(keys, built.terminals))
+
+
+def mar(keys: list[str], mode: str = "marisa") -> tuple[bytes, dict[str, int]]:
     data, numbers, _ = trie([k.encode() for k in keys], mode)
     return b"MAR\0" + data, {k.decode(): v for k, v in numbers.items()}
 
@@ -131,7 +228,7 @@ def package_of(name: str) -> str:
     return "/".join(name.split("/")[:3])
 
 
-def mndx(files: list[tuple[str, bytes, int]], mode: str = "tail", header_version: int = 2,
+def mndx(files: list[tuple[str, bytes, int]], mode: str = "marisa", header_version: int = 2,
          package_text=None, full_names=None, mar_base: int = 0) -> bytes:
     """An MNDX root naming ``(full name, content key, size)`` files. ``package_text`` writes MAR 0's package names
     otherwise (another case, a separator at the end); ``full_names`` picks MAR 2's names (some left out, say);
@@ -208,7 +305,7 @@ def _index_file(bucket: int, rows: list[tuple[bytes, int, int, int]]) -> bytes:
 
 
 def casc_install(root: Path, files: dict[str, bytes], frames: dict[str, list[tuple[str, int]]] | None = None,
-                 mode: str = "tail", product: str = "s2", build_info: str | None = None,
+                 mode: str = "marisa", product: str = "s2", build_info: str | None = None,
                  root_data: bytes | None = None) -> dict:
     """A Battle.net install of ``files`` (names below SC2Data): ``frames`` gives a file's BLTE frames as (mode,
     length) pieces (the default: one stored frame); ``build_info`` the text of ``.build.info`` (``{build_key}``
@@ -521,7 +618,7 @@ REAL_BUILD_INFO = (
     "\r\n")
 
 
-def install(root: Path, mode: str = "tail", build_info: str | None = None, **kw) -> dict[str, bytes]:
+def install(root: Path, mode: str = "marisa", build_info: str | None = None, **kw) -> dict[str, bytes]:
     """A StarCraft II install (CASC storage) of :func:`game_files`, some of them in several zlib and raw frames."""
     files = game_files()
     big = f"{LIB}/{ASSETS}/Units/Terran/Marine/Marine.m3"

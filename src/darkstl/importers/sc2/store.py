@@ -28,7 +28,9 @@ MOD_FOLDERS = ("mods", "campaigns")
 MOD_SUFFIXES = (".sc2mod", ".sc2campaign")
 ASSETS = "base.sc2assets"
 NAME_SUFFIX = ".darkstl-name.json"  # the name the game gives a collected model (see Sc2Importer.related_files)
-ROOT_CACHE_VERSION = 2  # 2: every CKey entry kept, packages matched without regard to case (0.57.2)
+ROOT_CACHE_VERSION = 3  # 2: every CKey entry kept, packages matched without regard to case (0.57.2); 3: the MAR
+# dictionaries as marisa writes them, taken in the order listed (0.58.1)
+ROOT_REPORT = "sc2-root-{}.bin"  # a root file that didn't read, kept for the Dark STL team (see keep_root)
 
 
 @dataclass(frozen=True)
@@ -235,6 +237,42 @@ def mod_stem(mod: str) -> str:
 
 log = logging.getLogger(__name__)
 TRAIL_SAMPLES = 3
+_report_folder: Path | None = None  # where darkstl.log is (the app's cache folder); None: nothing kept
+
+
+def set_report_folder(folder: str | os.PathLike | None) -> None:
+    """Where a root file that doesn't read is kept for the Dark STL team: the folder the app keeps darkstl.log in
+    (the app sets it; without it, nothing is written)."""
+    global _report_folder
+    _report_folder = Path(folder) if folder else None
+
+
+def keep_root(build_key: str, data: bytes) -> Path | None:
+    """Keep the decoded root file of a build whose file list didn't read, as ``sc2-root-<first 8 of the build
+    key>.bin`` beside darkstl.log, so it can be sent to the Dark STL team. Written once per build key: when the
+    file is there already it's left as it is. Returns where it is (None when there's nowhere to keep it)."""
+    folder = _report_folder
+    tag = "".join(c for c in (build_key or "").lower() if c.isalnum())[:8] or "unknown"
+    if folder is None:
+        return None
+    path = folder / ROOT_REPORT.format(tag)
+    if path.is_file():
+        return path
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+    except OSError:
+        log.warning("couldn't keep the StarCraft II root file as %s", path, exc_info=True)
+        return None
+    log.warning("kept the StarCraft II root file that didn't read (%s bytes) as %s", f"{len(data):,}", path)
+    return path
+
+
+def send_root_note(path: Path) -> str:
+    return (f"The game's root file (its list of files) was saved as {path}: please send that file to the Dark STL "
+            "team along with this note.")
 
 
 def root_summary(stats: dict, size: int) -> str:
@@ -249,6 +287,8 @@ def root_summary(stats: dict, size: int) -> str:
                 f"{stats['stripped']:,} names in packages, {stats['full']:,} full names "
                 f"(e.g. {', '.join(stats.get('full_samples', []))}); {stats['entries']:,} entries in "
                 f"{stats['groups']:,} groups")
+    if stats.get("full_error"):
+        out += f"; full names not read, files named by package ({stats['full_error']})"
     if "matched" in stats:
         out += (f"; {stats['matched']:,} files by full name, {stats['joined']:,} joined from packages"
                 + (f", {stats['no_package']:,} full names in no package" if stats.get("no_package") else "")
@@ -269,6 +309,7 @@ class Store:
         self.trail: list[str] = []  # what each step found: the folder's notes when no model is found, and the log
         self.outside = 0  # models a scan left out, as they aren't below the folder added (catalog.scan)
         self.failed = ""  # the step that stopped the storage being read
+        self.saved_root: Path | None = None  # the root file kept for the Dark STL team when it didn't read
         self.storage: casc.Storage | None = None
         self.install = install_of(self.root)
         self._lock = threading.Lock()
@@ -280,7 +321,8 @@ class Store:
                 log.warning("StarCraft II storage in %s", self.root, exc_info=True)
                 self.failed = str(exc)
                 self.trail.append(f"stopped: {exc}")
-                self.notes.append(f"The game's storage couldn't be read: {exc}")
+                self.notes.append(f"The game's storage couldn't be read: {exc}"
+                                  + (f". {send_root_note(self.saved_root)}" if self.saved_root else ""))
         elif not flat and self.root.name.lower() == SC2DATA.lower():
             self.failed = why_no_storage(self.root)
             self.trail.append(f"not read as the game's storage: {self.failed}")
@@ -319,6 +361,8 @@ class Store:
             head = f"No files were found below {self.root.name}."
         else:
             head = f"None of the {len(self.entries):,} files below {self.root.name} is a .m3 model."
+        if self.saved_root:
+            head += f" {send_root_note(self.saved_root)}"
         return f"{head} Please send this note to the Dark STL team. Read: {trail}"
 
     # -- indexing ------------------------------------------------------------
@@ -384,8 +428,14 @@ class Store:
             stats: dict = {}
             try:
                 files = [(r.name, r.ckey, r.size) for r in mndx.read_root(root, stats)]
+            except Exception:
+                self.saved_root = keep_root(storage.build_key, root)
+                raise
             finally:
-                self.trail.append(root_summary(stats, len(root)))
+                if files == [] and self.saved_root is None:  # read, but it named nothing
+                    self.saved_root = keep_root(storage.build_key, root)
+                self.trail.append(root_summary(stats, len(root))
+                                  + (f"; saved as {self.saved_root}" if self.saved_root else ""))
             if kept is not None and files:
                 try:
                     kept.parent.mkdir(parents=True, exist_ok=True)
