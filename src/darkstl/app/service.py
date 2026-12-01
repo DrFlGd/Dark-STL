@@ -461,6 +461,9 @@ class Service(OrganiseCommands, QueueCommands):
         from ..importers import set_cache_folder
 
         set_cache_folder(Path(cache) / "scans")  # the texture index of each game folder, so rescans are quick
+        from ..importers.sc2.store import set_report_folder
+
+        set_report_folder(cache)  # beside darkstl.log: a StarCraft II root file that doesn't read is kept there
         self.sessions: OrderedDict[str, Session] = OrderedDict()
         self.opened: dict[str, Path] = {}  # model files opened on their own, by id
         self.lock = threading.RLock()

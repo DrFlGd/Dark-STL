@@ -49,7 +49,7 @@ importer and registering it in `importers/__init__.py`:
 | RenderWare (GTA III, Vice City, San Andreas) | `.img` archives (with `.dir`, or `VER2`) read in place, `.dff` models (parts placed by frames, skins, vehicles with their wheels copied to every axle and their colours from `carcols.dat` as variants), `.txd` textures (DXT, paletted and raw rasters), `.ifp` animations for peds, `.ide`/`.ipl`/`.gxt` for kinds, areas and vehicle names. Per-game differences are JSON profiles in `importers/profiles/` (`gta3`, `gtavc`, `gtasa`), read by the shared profile loader. See Reading Grand Theft Auto files | Synthetic files (0.50.0) |
 | RAGE (GTA V, then GTA IV) | GTA V: `.rpf` v7 archives (open, AES, NG, nested) with keys found in the user's `GTA5.exe`, RSC7 resources in the original and the Enhanced layouts: `.ydr` drawables, `.ydd` ped components (each ped an outfit), `.yft` vehicles with their wheels, `.ytd` textures, `.ycd` animations, names from `.gxt2` and the `.meta` lists. GTA IV (and its episodes): IMG3 archives with the key found in `GTAIV.exe`, RSC5 `.wdr`, `.wdd` (outfits), `.wft` (vehicles with their wheels), `.wtd`, names from the `.ide` files and `.gxt` | Synthetic files (0.51.0 GTA V, 0.52.0 GTA IV) |
 | id Tech 6/7/8 (DOOM, DOOM Eternal, DOOM: The Dark Ages) | `.resources` containers (IDCL; DOOM 2016's `.index`) and `.streamdb` with the game's Oodle, BIM textures, `.lwo` static and `.md6mesh` skinned models, `.md6skl` skeletons, `.md6anim` animations, `material2` decls. See Reading id Tech 6/7/8 files | DOOM Eternal (0.53.0) and DOOM: The Dark Ages (0.54.0) built, synthetic files only; DOOM 2016 waits on Jerred's sample files |
-| StarCraft II | The Battle.net install's CASC storage read in place (`.build.info`, build config, encoding file, local indexes, `data.###` with BLTE frames, the MNDX root and its MAR name dictionaries), or CascView / CASC Explorer folders: `.m3` models (regions as parts, standard and composite materials, bones, skin weights), `.m3a` animations, `.dds`/`.tga` textures, names from `GameStrings.txt` and the data catalogs. See Reading StarCraft II files | Synthetic files only (0.56.0) |
+| StarCraft II | The Battle.net install's CASC storage read in place (`.build.info`, build config, encoding file, local indexes, `data.###` with BLTE frames, the MNDX root and its MAR name dictionaries), or CascView / CASC Explorer folders: `.m3` models (regions as parts, standard and composite materials, bones, skin weights), `.m3a` animations, `.dds`/`.tga` textures, names from `GameStrings.txt` and the data catalogs. See Reading StarCraft II files | Synthetic files; the storage read on the real game, its file list fixed after it (0.58.1) |
 | Bethesda (Fallout 3, New Vegas, Fallout 4, Skyrim, Skyrim SE) | The installed game read in place: BSA v104 (zlib) and v105 (LZ4), BA2 GNRL and DX10 archives with loose files in `Data` overriding them, NIF 20.2.0.7 for every user version (NiTriShape with skin partitions, BSTriShape packed vertices, SSE skinned shapes, FO4 BSSkin), shader texture sets and FO4 `.bgsm`/`.bgem` materials, skeletons, KF (key frames and B-splines) and Havok `.hkx` animations, names from the plugins' `FULL` names and string tables. See Reading Bethesda files | Synthetic files only (0.57.0) |
 
 An importer implements `can_open` and `load`, and optionally `scan` (to list its models in a
@@ -852,7 +852,8 @@ Blizzard games can share it later. The layouts were worked out from CascLib's no
 Zezula: the storage and the MNDX root), the wowdev.wiki CASC page, the marisa-trie 0.2 layout
 (Susumu Yata: the MAR dictionaries are marisa tries) and m3addon / m3studio's `structures.xml`
 (the M3 structures and the size of every version, which `test_sc2` checks); no code is copied.
-Checked only on synthetic files so far.
+Checked on synthetic files, with the storage, build config, indexes, encoding file, BLTE and
+the MNDX header confirmed on a real install (0.57.2) and the MAR dictionaries fixed after it (0.58.1).
 
 **Storage.** `.build.info` (install root) is a `|`-separated table whose first line names the
 columns (`Build Key!HEX:16`); the active row of the game gives the build key. A real install
@@ -875,20 +876,44 @@ and full size and MD5; each frame starts with its mode: `N` stored, `Z` zlib, `F
 
 **MNDX root.** `MNDX`, header and format versions (two build numbers after them in header
 version 2), the MAR infos' offset, count (3) and size (20), the CKey entries' offset and count,
-the number of distinct names and the entry size (24). Each MAR file is `MAR\0` and a marisa
-trie: bit vectors (`louds`, `terminal`, `link`: words, bit count, count of ones, rank and select
-indexes, which Dark STL works out again with numpy), the nodes' label bytes, the high bits of
-longer labels' link numbers (a packed integer vector), a tail (the longer labels, null-ended
-text or bytes with end bits) or, when the tail is empty, a second trie holding them backwards;
-then a cache, the root's child count and a configuration word. Every name is read by walking the
-trie (a name's number is its terminal node's rank). MAR 0 holds the packages
-(`mods/liberty.sc2mod/base.sc2assets`), MAR 1 the names inside a package, MAR 2 the full names;
-the CKey entries (flags with the package number in the low 24 bits and 0x80000000 on a name's last
-entry, content key, size) come grouped per name of MAR 1. A full name is split at the longest
-package it starts with (compared without regard to case, a separator after it taken off, as
-CascLib's `FindMndxPackage` does) and looked up in MAR 1, and the group's entry of that package
-gives its content key; an entry no full name reaches is named by its package and its MAR 1 name
-(0.57.2: nothing the root lists is lost). The list of names is kept in the importer's cache per build.
+the number of distinct names and the entry size (24). The MAR infos are taken in the order listed
+(as CascLib does; the number each carries isn't used). Each MAR file is `MAR\0` and a marisa-trie
+0.2 dictionary (CascLib's `TFileNameDatabase`): a chain of LOUDS tries. A trie is three bit vectors
+(`louds`: a 1 and a 0 for the super-root, then per node a 1 per child and a 0; `terminal`; `link`:
+nodes whose label is longer than one byte), each written as its words (32 or 64 bits), bit count,
+count of ones (CascLib's "valid item count") and rank (12-byte entries) and select indexes, which
+Dark STL works out again with numpy; then the nodes' label bytes, the high bits of longer labels'
+link numbers (a packed integer vector), a tail (the longer labels, null-ended text sharing suffixes,
+or bytes with end bits) or, when the tail is empty, the next trie of the chain, which holds the
+longer labels backwards (a link is the node there that the label's path starts from, read up to the
+root); then the lookup cache (CascLib's hash table), the root's child count and a configuration word
+(the number of tries in its low 7 bits). marisa's defaults, which Blizzard's files follow, are three
+tries, a text tail and children in weight order (not by label). Every name is read by walking the
+first trie (a name's number is its terminal node's rank); the cache only speeds up lookups and isn't
+read. MAR 0 holds the packages (`mods/liberty.sc2mod/base.sc2assets`), MAR 1 the names inside a
+package, MAR 2 the full names; the CKey entries (flags with the package number in the low 24 bits
+and 0x80000000 on a name's last entry, content key, size) come grouped per name of MAR 1. CascLib
+names every entry by its package, a `/` and its MAR 1 name and never reads MAR 2; Dark STL splits
+each full name at the longest package it starts with (compared without regard to case, a separator
+after it taken off, as CascLib's `FindMndxPackage` does), looks the rest up in MAR 1 and takes the
+group's entry of that package (which keeps the game's own case), and names every entry no full name
+reaches by its package and its MAR 1 name (0.57.2: nothing the root lists is lost). A MAR 2 that
+doesn't read is passed over and said in the note; MAR 0 or 1 not reading stops the list. The list of
+names is kept in the importer's cache per build.
+
+*What the real game showed (0.58.1).* The first real install (5.0.17.98745) read up to the MAR
+dictionaries and stopped there: marisa builds the terminal flags of the **first trie only**, so the
+tries of longer labels keep an empty bit vector (no words, no bits, no indexes) in that place, and
+0.57.2 wanted one bit per node there. The synthetic dictionaries had been written by Dark STL's own
+writer, which gave every trie terminal flags and nested only one trie; `tests/synth_sc2.py` now
+builds them as marisa does (its BFS by key ranges, weight order, the chain of reversed tries, the
+suffix-sharing tail, the rank and select indexes, the cache, the configuration word), and 0.57.2's
+reader fails on those exactly as it did on the game. When the file list still doesn't read, the
+note names, for each place the dictionary was looked for (after the signature, and 4 bytes later),
+which dictionary, which field at which byte stopped it, and the decoded root file is kept beside
+`darkstl.log` (the app's cache folder: `%LOCALAPPDATA%\DarkSTL\cache` on Windows) as
+`sc2-root-<first 8 of the build key>.bin`, once per build, for the Dark STL team; the note says
+where.
 
 **Mods.** Files live in mods (`mods/<name>.sc2mod/`) and campaigns (`campaigns/<name>.sc2campaign/`):
 `base.sc2assets/Assets/...` (models, textures), `base.sc2data/GameData/*.xml` (the data

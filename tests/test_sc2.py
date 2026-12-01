@@ -7,6 +7,7 @@ files."""
 import json
 import math
 import shutil
+import struct
 from pathlib import Path
 
 import numpy as np
@@ -59,24 +60,97 @@ def test_blte_raw_zlib_and_encrypted_frames():
         blte.decode(b"NOPE")
 
 
-@pytest.mark.parametrize("mode", ["tail", "next", "plain"])
-def test_mar_name_dictionaries(mode):
-    keys = ["mods/core.sc2mod/base.sc2assets", "mods/liberty.sc2mod/base.sc2assets", "assets/a.dds",
+def _paths(n: int, seed: int = 1) -> list[str]:
+    """Names like the game's: long, sharing folders and endings, so every trie of the chain gets longer labels."""
+    rng = np.random.default_rng(seed)
+    parts = ["Assets", "Units", "Terran", "Zerg", "Protoss", "Marine", "Marauder", "Textures", "Effects",
+             "Buildings", "Portraits", "Hydralisk", "Zealot"]
+    ends = [".dds", ".m3", ".m3a", "_Diffuse.dds", "_Normal.dds", "_Specular.dds"]
+    return sorted({"/".join(rng.choice(parts, rng.integers(1, 7))) + str(rng.choice(ends)) for _ in range(n)})
+
+
+MAR_KEYS = ["mods/core.sc2mod/base.sc2assets", "mods/liberty.sc2mod/base.sc2assets", "assets/a.dds",
             "assets/ab.dds", "assets/units/terran/marine/marine.m3", "x", "mods"]
-    data, numbers = S.mar(keys, mode)
-    names = mndx.read_mar(data)
-    assert sorted(names) == sorted(keys)
-    assert all(names[i] == k for k, i in numbers.items()), "numbered as the trie's terminal nodes rank them"
+
+
+@pytest.mark.parametrize("mode", sorted(S.MAR_MODES))
+def test_mar_name_dictionaries(mode):
+    for keys in (MAR_KEYS, _paths(2000)):
+        data, numbers = S.mar(keys, mode)
+        names = mndx.read_mar(data)
+        assert sorted(names) == sorted(keys)
+        assert all(names[i] == k for k, i in numbers.items()), "numbered as the trie's terminal nodes rank them"
+    trie = mndx.Trie(mndx._Stream(data, 4))
+    assert trie.count == S.MAR_MODES[mode][0] == trie.config & 0x7F, "every trie of the chain was used"
+
+
+def test_mar_dictionaries_as_marisa_writes_them():
+    """What stopped 0.57.2 on the real game: marisa (and so Blizzard's MAR files) keeps the terminal flags of the
+    first trie only, the tries of longer labels an empty bit vector there; and children go by weight, not label."""
+    data, numbers, nodes = S.trie([b"Marine.m3", b"Marauder.m3"], "marisa", weights=[5.0, 1.0])
+    trie = mndx.Trie(mndx._Stream(b"MAR\0" + data, 4))
+    # super-root 10, root: one child ("Mar"), "Mar": two children, then the two leaves and the closing 0
+    assert trie.louds.bits.astype(int).tolist() == [1, 0, 1, 0, 1, 1, 0, 0, 0, 0]
+    assert trie.terminal.bits.astype(int).tolist() == [0, 0, 1, 1, 0] and trie.link.bits.tolist()[1:] == [1] * 3
+    assert trie.next is not None and trie.next.terminal.size == 0 and trie.next.terminal.num_ones == 0
+    empty_bits = struct.pack("<Q", 0) + struct.pack("<II", 0, 0) + struct.pack("<Q", 0) * 3
+    assert empty_bits in data, "a bit vector never built: no words, no bits, no indexes"
+    assert numbers == {b"Marine.m3": 0, b"Marauder.m3": 1}, "the heavier name's node comes first"
+    assert mndx.read_mar(b"MAR\0" + data) == ["Marine.m3", "Marauder.m3"]
+
+
+def test_a_mar_that_doesnt_read_names_every_place_and_field():
+    data, _ = S.mar(MAR_KEYS)
+    bad = data[:4] + struct.pack("<Q", 0x7FFF0000) + data[12:]
+    with pytest.raises(FormatError) as err:
+        mndx.read_mar(bad)
+    msg = str(err.value)
+    assert f"offset 4: trie 1 louds bit vector units at byte 0x4: size 0x7fff0000 > file 0x{len(bad):x}" in msg
+    assert "offset 8: trie 1 louds bit vector units at byte 0x8" in msg
+    # the bits are there but the count of ones is wrong: the field and its place are named
+    t = mndx.Trie(mndx._Stream(data, 4))
+    at = 4 + 8 + (len(t.louds.bits) + 63) // 64 * 8 + 4  # louds units, then its bit count, then its count of ones
+    bad = data[:at] + struct.pack("<I", t.louds.num_ones + 1) + data[at + 4:]
+    with pytest.raises(FormatError, match=r"offset 4: trie 1 louds bit vector at byte 0x4: says 0x[0-9a-f]+ ones"):
+        mndx.read_mar(bad)
+
+
+FILES5 = [(f"mods/{m}.sc2mod/base.sc2assets/Assets/{leaf}", bytes([i]) * 15 + b"\0", 100 + i)
+          for i, (m, leaf) in enumerate([("core", "a.dds"), ("liberty", "a.dds"), ("liberty", "b.m3"),
+                                         ("void", "b.m3"), ("void", "Units/x.m3")])]
 
 
 def test_mndx_root_lists_every_file_with_its_key():
-    files = [(f"mods/{m}.sc2mod/base.sc2assets/Assets/{leaf}", bytes([i]) * 15 + b"\0", 100 + i)
-             for i, (m, leaf) in enumerate([("core", "a.dds"), ("liberty", "a.dds"), ("liberty", "b.m3"),
-                                            ("void", "b.m3"), ("void", "Units/x.m3")])]
-    for mode in ("tail", "next"):
-        got = {f.name: (f.ckey, f.size) for f in mndx.read_root(S.mndx(files, mode))}
-        assert got == {n: (c, s) for n, c, s in files}, mode  # a key ending in a zero byte keeps it
-    assert {f.name for f in mndx.read_root(S.mndx(files, header_version=1))} == {n for n, _c, _s in files}
+    for mode in S.MAR_MODES:
+        got = {f.name: (f.ckey, f.size) for f in mndx.read_root(S.mndx(FILES5, mode))}
+        assert got == {n: (c, s) for n, c, s in FILES5}, mode  # a key ending in a zero byte keeps it
+    assert {f.name for f in mndx.read_root(S.mndx(FILES5, header_version=1))} == {n for n, _c, _s in FILES5}
+
+
+def _mar_info(root: bytes, i: int) -> tuple[int, int]:
+    mar_off = struct.unpack_from("<I", root, 20)[0]
+    _index, size, _hi, off, _ohi = struct.unpack_from("<5I", root, mar_off + 20 * i)
+    return off, size
+
+
+def test_a_root_whose_full_names_dont_read_still_names_every_file():
+    root = bytearray(S.mndx(FILES5))
+    off, _size = _mar_info(root, 2)
+    root[off + 4:off + 12] = struct.pack("<Q", 0xFFFFFFFF)
+    stats: dict = {}
+    got = {f.name: (f.ckey, f.size) for f in mndx.read_root(bytes(root), stats)}
+    assert got == {n: (c, s) for n, c, s in FILES5}, "named by package and name in it, as CascLib names them"
+    assert stats["full_error"].startswith("MAR 2 (full names, 0x") and "offset 4: trie 1 louds" in stats["full_error"]
+    assert "full names not read" in storemod.root_summary(stats, len(root))
+
+
+def test_a_root_whose_names_dont_read_says_which_dictionary():
+    root = bytearray(S.mndx(FILES5))
+    off, size = _mar_info(root, 1)
+    root[off + 4:off + 12] = struct.pack("<Q", 0xFFFFFFFF)
+    with pytest.raises(FormatError, match=rf"MAR 1 \(names in packages, 0x{size:x} bytes at 0x{off:x}\): the MAR "
+                                          r"name dictionary doesn't read: offset 4: trie 1 louds bit vector units"):
+        mndx.read_root(bytes(root))
 
 
 def test_casc_storage_reads_files_by_key(tmp_path):
@@ -565,3 +639,67 @@ def test_a_folder_of_textures_inside_an_extraction(extracted):
     assert imp.detect_game(inner) == games.GAME and imp.scan(inner, games.GAME) == []
     (note,) = imp.folder_notes(inner, [])
     assert "none of the game's models" in note and str(extracted) in note
+
+
+# -- a root file that doesn't read is kept for the Dark STL team (0.58.1) ---------------------------------------
+
+
+@pytest.fixture
+def reports(tmp_path):
+    folder = tmp_path / "cache"
+    storemod.set_report_folder(folder)
+    yield folder
+    storemod.set_report_folder(None)
+
+
+def _broken_root() -> bytes:
+    root = bytearray(S.mndx(FILES5))
+    off, _size = _mar_info(root, 1)
+    root[off + 4:off + 12] = struct.pack("<Q", 0xFFFFFFFF)
+    return bytes(root)
+
+
+def test_a_root_that_doesnt_read_is_kept_for_the_team(tmp_path, reports):
+    root = tmp_path / "StarCraft II"
+    bad = _broken_root()
+    S.install(root, root_data=bad)
+    try:
+        imp = Sc2Importer()
+        assert imp.scan(root, games.GAME) == []
+        build_key = storemod.open_store(root / "SC2Data").storage.build_key
+        saved = reports / f"sc2-root-{build_key[:8]}.bin"
+        assert saved.read_bytes() == bad and [p.name for p in reports.iterdir()] == [saved.name]
+        (note,) = imp.folder_notes(root, [])
+        assert "MAR 1 (names in packages" in note and "offset 4: trie 1 louds bit vector units at byte 0x4" in note
+        assert f"saved as {saved}: please send that file to the Dark STL team" in note
+        saved.write_bytes(b"kept from the first time")
+        assert imp.scan(root, games.GAME) == []
+        assert saved.read_bytes() == b"kept from the first time", "written once per build"
+        (note,) = imp.folder_notes(root, [])
+        assert str(saved) in note, "still named"
+    finally:
+        storemod.forget()
+
+
+def test_nothing_is_kept_without_the_apps_folder(tmp_path):
+    root = tmp_path / "StarCraft II"
+    S.install(root, root_data=_broken_root())
+    try:
+        imp = Sc2Importer()
+        assert imp.scan(root, games.GAME) == []
+        (note,) = imp.folder_notes(root, [])
+        assert "storage couldn't be read" in note and "saved as" not in note
+        assert not list(tmp_path.rglob("sc2-root-*"))
+    finally:
+        storemod.forget()
+
+
+def test_the_app_keeps_root_files_beside_its_log(home):  # noqa: F811
+    from test_app import make_service
+
+    try:
+        make_service(home)
+        assert storemod.keep_root("7A5F5CC89BDEA88C", b"MNDX") == home / "cache" / "sc2-root-7a5f5cc8.bin"
+        assert (home / "cache" / "sc2-root-7a5f5cc8.bin").read_bytes() == b"MNDX"
+    finally:
+        storemod.set_report_folder(None)
