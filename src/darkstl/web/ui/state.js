@@ -35,7 +35,7 @@ export const ui = createStore({
   tipsOpen: null,          // per model page tab: its explanation open (true) or folded (false); unset: open until its job has run
   enhance: null,           // the Mesh, Textures and Displace tabs' settings, kept between models
   exportOpts: null,        // the Export tab's settings
-  texturePreview: null,    // { sid, key }: the Textures tab's chosen texture draped over every part of the model
+  texturePreview: null,    // { sid, key }: the Textures tab's chosen texture draped over the parts that use it
   view: null,              // the 3D view's shading and edges
   cleanPlans: null,        // per model id: its Clean tab steps [{ op, ... }] (the last 20 models)
   configChoices: null,     // per configurable model id: the part chosen in each slot { slot: option }
