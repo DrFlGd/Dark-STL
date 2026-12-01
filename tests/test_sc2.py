@@ -343,3 +343,225 @@ def test_a_storage_that_doesnt_read_says_why(install):
     assert imp.scan(install, games.GAME) == []
     notes = imp.folder_notes(install, [])
     assert notes and "storage couldn't be read" in notes[0]
+
+
+# -- what a real install looks like, and folders that used to give no models without a word (0.57.2) ------------
+
+
+def test_the_real_build_info_with_an_empty_product(tmp_path):
+    """Battle.net's .build.info for StarCraft II leaves Product empty: the install was taken for another game."""
+    root = tmp_path / "StarCraft II"
+    S.install(root, build_info=S.REAL_BUILD_INFO)
+    try:
+        rows = casc.read_build_info(root / ".build.info")
+        assert len(rows) == 1 and rows[0]["Product"] == "" and rows[0]["CDN Path"] == "tpr/sc2"
+        assert rows[0]["Version"] == "5.0.17.98745" and rows[0]["Active"] == "1"
+        assert casc.row_product(rows[0]) == "mine"
+        assert casc.active_build(rows)["Version"] == "5.0.17.98745"
+        (root / "StarCraft II.exe").unlink()  # .build.info alone says it
+        imp = Sc2Importer()
+        assert imp.detect_game(root) == games.GAME
+        entries = _entries(root, imp)
+        assert "Marine" in entries and entries["Marine"].packed
+        from darkstl import library
+
+        assert library.detect_game(root) == games.GAME
+        found, notes = library.scan_folder(root)
+        assert {e.stem for e in found if e.importer == "sc2"} >= {"Marine", "Barracks"} and notes == []
+    finally:
+        storemod.forget()
+
+
+def test_build_info_rows_named_and_unnamed(tmp_path):
+    info = tmp_path / ".build.info"
+    head = "Branch!STRING:0|Active!DEC:1|Build Key!HEX:16|CDN Path!STRING:0|Product!STRING:0"
+    info.write_bytes(("﻿" + head + "\r\nus|0|aaaa|tpr/hero|\r\nus|1|bbbb||\r\n\r\n").encode("utf-8"))
+    rows = casc.read_build_info(info)
+    assert [casc.row_product(r) for r in rows] == ["other", "unknown"] and "Branch" in rows[0]
+    assert casc.active_build(rows)["Build Key"] == "bbbb", "a row that names nothing, not another game's"
+    imp = Sc2Importer()
+    assert imp.detect_game(tmp_path) is None, "no StarCraft II files beside it"
+    info.write_text(head + "\nus|1|aaaa|tpr/hero|\n")
+    assert imp.detect_game(tmp_path) is None
+    (tmp_path / "SC2Data").mkdir()
+    assert imp.detect_game(tmp_path) == games.GAME, "the game's folder beside it wins"
+    info.write_text("Branch!STRING:0|Build Key!HEX:16\nus|cccc\n")  # a short row: its cells are empty
+    assert casc.active_build(casc.read_build_info(info))["Build Key"] == "cccc"
+
+
+FILES = [(f"mods/{m}.sc2mod/base.sc2assets/Assets/{leaf}", bytes([i + 1]) * 16, 100 + i)
+         for i, (m, leaf) in enumerate([("core", "a.dds"), ("liberty", "a.dds"), ("liberty", "b.m3"),
+                                        ("void", "b.m3"), ("void", "Units/x.m3")])]
+
+
+@pytest.mark.parametrize("case", ["upper packages", "packages ending in a slash", "mixed-case full names",
+                                  "full names missing", "no full names", "MAR infos numbered from 1"])
+def test_mndx_root_variants_keep_every_file(case):
+    kw = {"upper packages": {"package_text": str.upper},
+          "packages ending in a slash": {"package_text": lambda p: p + "/"},
+          "mixed-case full names": {"full_names": lambda ns: [n.replace("mods/", "Mods/") for n in ns]},
+          "full names missing": {"full_names": lambda ns: ns[:2]},
+          "no full names": {"full_names": lambda ns: []},
+          "MAR infos numbered from 1": {"mar_base": 1}}[case]
+    stats: dict = {}
+    got = {f.name.lower(): (f.ckey, f.size) for f in mndx.read_root(S.mndx(FILES, **kw), stats)}
+    assert got == {n.lower(): (c, s) for n, c, s in FILES}
+    assert stats["packages"] == 3 and stats["entries"] == 5 and stats["matched"] + stats["joined"] == 5
+
+
+def test_mar_after_a_marisa_header():
+    data, numbers = S.mar(["mods", "mods/core.sc2mod"])
+    names = mndx.read_mar(data[:4] + mndx.MARISA_HEADER + data[4:])
+    assert all(names[i] == k for k, i in numbers.items())
+
+
+def test_a_root_that_isnt_mndx_says_what_it_is(tmp_path):
+    root = tmp_path / "StarCraft II"
+    S.install(root, root_data=b"TVFS" + b"\0" * 60)
+    try:
+        imp = Sc2Importer()
+        assert imp.scan(root, games.GAME) == []
+        (note,) = imp.folder_notes(root, [])
+        assert note.startswith("StarCraft II: The game's storage couldn't be read") and "TVFS" in note
+        assert "5.0.14.93272" in note and "index entries" in note, "the steps that worked are named too"
+    finally:
+        storemod.forget()
+
+
+def test_a_storage_without_models_names_what_it_read(tmp_path, caplog):
+    root = tmp_path / "StarCraft II"
+    S.casc_install(root, {"mods/core.sc2mod/base.sc2data/GameData/UnitData.xml": b"<Catalog/>",
+                          "mods/core.sc2mod/base.sc2assets/Assets/Textures/a.dds": b"DDS "})
+    try:
+        imp = Sc2Importer()
+        with caplog.at_level("INFO", "darkstl.importers.sc2"):
+            assert imp.scan(root, games.GAME) == []
+        (note,) = imp.folder_notes(root, [])
+        assert "none of its 2 file names is a .m3 model" in note
+        assert "mods/core.sc2mod/base.sc2assets/Assets/Textures/a.dds" in note, "sample names"
+        assert "root file" in note and "'MNDX' version 2.2" in note and "2 files by full name" in note
+        assert any("StarCraft II files in" in r.message and r.levelname == "WARNING" for r in caplog.records)
+    finally:
+        storemod.forget()
+
+
+def test_an_install_without_index_files_says_so(install):
+    for p in (install / "SC2Data" / "data").glob("*.idx"):
+        p.unlink()
+    imp = Sc2Importer()
+    assert imp.scan(install, games.GAME) == []
+    (note,) = imp.folder_notes(install, [])
+    assert "holds no .idx index files" in note and "data.000" in note
+    from darkstl import library
+
+    _found, notes = library.scan_folder(install)
+    assert notes == [note], "the StarCraft II note, not the general one"
+
+
+def test_a_folder_inside_the_storage_points_to_the_game_folder(install):
+    imp = Sc2Importer()
+    inner = install / "SC2Data" / "data"
+    assert imp.detect_game(inner) is None and imp.scan(inner, games.GAME) == []
+    (note,) = imp.folder_notes(inner, [])
+    assert "part of the game's storage" in note and str(install) in note
+
+
+def test_the_root_list_cache_keeps_no_empty_list(tmp_path):
+    root = tmp_path / "StarCraft II"
+    S.install(root)
+    cache = tmp_path / "cache"
+    try:
+        store = storemod.open_store(root / "SC2Data", cache, fresh=True)
+        assert store.model_count and list(cache.glob("root-*.pickle"))
+        again = storemod.open_store(root / "SC2Data", cache, fresh=True)
+        assert again.model_count == store.model_count and any("from the cache" in t for t in again.trail)
+    finally:
+        storemod.forget()
+
+
+def _write(root: Path, files: dict[str, bytes]) -> None:
+    for name, data in files.items():
+        p = root / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+
+
+def _assets_only(root: Path) -> None:
+    """An extraction of the assets alone, without the mods' folders: what liberty and void hold, void's over."""
+    files = {}
+    for mod in (S.LIB, S.VOID):
+        for name, data in S.game_files().items():
+            if name.startswith(f"{mod}/{S.ASSETS}/"):
+                files[name[len(f"{mod}/base.sc2assets/"):]] = data
+    _write(root, files)
+
+
+def test_a_folder_of_assets_without_the_mod_folders(tmp_path):
+    root = tmp_path / "CascView export"
+    _assets_only(root)
+    imp = Sc2Importer()
+    try:
+        assert imp.detect_game(root) == games.GAME
+        from darkstl import library
+
+        found, notes = library.scan_folder(root)
+        entries = {e.stem: e for e in found if e.importer == "sc2"}
+        assert set(entries) == {"Marine", "MarinePortrait", "Barracks", "Agria_Rock", "Explosion"} and notes == []
+        marine = entries["Marine"]
+        assert marine.path == root / "Assets/Units/Terran/Marine/Marine.m3" and not marine.packed
+        assert (marine.category, marine.group) == ("Characters", "Terran")
+        m = open_model(marine.path)
+        assert not m.missing_textures and m.materials[0].albedo.endswith(materials.TEAM)
+        assert [a.name for a in m.animations.list()] == ["Stand", "Walk"]
+        state = imp.scan_state(root)
+        storemod.forget()
+        imp.restore_state(root, state)  # a later start: the folder isn't scanned again
+        m = open_model(marine.path)
+        assert not m.missing_textures, "textures from all of the folder, not only the model's"
+    finally:
+        storemod.forget()
+
+
+def test_the_assets_folder_itself(tmp_path):
+    _assets_only(tmp_path / "x")
+    root = tmp_path / "x" / "Assets"
+    try:
+        entries = _entries(root)
+        assert "Marine" in entries
+        m = open_model(entries["Marine"].path)
+        assert not m.missing_textures
+    finally:
+        storemod.forget()
+
+
+def test_an_extraction_one_folder_down_and_its_mods_folder(tmp_path):
+    outer = tmp_path / "Exports"
+    S.loose(outer / "StarCraft II")
+    imp = Sc2Importer()
+    try:
+        assert imp.detect_game(outer) == games.GAME
+        entries = _entries(outer, imp)
+        assert entries["Marine"].path == outer / "StarCraft II" / MARINE
+        mods = outer / "StarCraft II" / "mods"
+        assert imp.detect_game(mods) == games.GAME
+        assert "Marine" in _entries(mods, imp)
+    finally:
+        storemod.forget()
+
+
+def test_a_folder_with_files_but_no_models_says_so(tmp_path):
+    root = tmp_path / "x"
+    _write(root, {f"{S.LIB}/{S.ASSETS}/Textures/a.dds": b"DDS "})
+    imp = Sc2Importer()
+    assert imp.scan(root, games.GAME) == []
+    (note,) = imp.folder_notes(root, [])
+    assert "None of the 1 files below x is a .m3 model" in note
+    storemod.forget()
+
+
+def test_a_folder_of_textures_inside_an_extraction(extracted):
+    inner = extracted / S.LIB / S.ASSETS / "Textures"
+    imp = Sc2Importer()
+    assert imp.detect_game(inner) == games.GAME and imp.scan(inner, games.GAME) == []
+    (note,) = imp.folder_notes(inner, [])
+    assert "none of the game's models" in note and str(extracted) in note

@@ -131,13 +131,19 @@ def package_of(name: str) -> str:
     return "/".join(name.split("/")[:3])
 
 
-def mndx(files: list[tuple[str, bytes, int]], mode: str = "tail", header_version: int = 2) -> bytes:
-    """An MNDX root naming ``(full name, content key, size)`` files."""
+def mndx(files: list[tuple[str, bytes, int]], mode: str = "tail", header_version: int = 2,
+         package_text=None, full_names=None, mar_base: int = 0) -> bytes:
+    """An MNDX root naming ``(full name, content key, size)`` files. ``package_text`` writes MAR 0's package names
+    otherwise (another case, a separator at the end); ``full_names`` picks MAR 2's names (some left out, say);
+    ``mar_base`` numbers the MAR infos from it."""
     packages = sorted({package_of(n) for n, _c, _s in files})
     stripped = sorted({n[len(package_of(n)) + 1:] for n, _c, _s in files})
-    m0, pkg_ids = mar(packages, mode)
+    shown = {p: (package_text(p) if package_text else p) for p in packages}
+    m0, shown_ids = mar(list(shown.values()), mode)
+    pkg_ids = {p: shown_ids[shown[p]] for p in packages}
     m1, str_ids = mar(stripped, mode)
-    m2, _ = mar([n for n, _c, _s in files], mode)
+    names = [n for n, _c, _s in files]
+    m2, _ = mar(full_names(names) if full_names else names, mode)
     groups: dict[int, list[tuple[int, bytes, int]]] = {}
     for n, ckey, size in files:
         groups.setdefault(str_ids[n[len(package_of(n)) + 1:]], []).append((pkg_ids[package_of(n)], ckey, size))
@@ -154,7 +160,7 @@ def mndx(files: list[tuple[str, bytes, int]], mode: str = "tail", header_version
     at += 3 * 20
     blobs, infos = b"", b""
     for i, blob in enumerate((m0, m1, m2)):
-        infos += struct.pack("<5I", i, len(blob), 0, at + len(blobs), 0)
+        infos += struct.pack("<5I", i + mar_base, len(blob), 0, at + len(blobs), 0)
         blobs += blob + b"\0" * (-len(blob) % 8)
     ent_at = at + len(blobs)
     head += struct.pack("<7I", mar_info_at, 3, 20, ent_at, len(entries) // 24, len(stripped), 24)
@@ -202,9 +208,11 @@ def _index_file(bucket: int, rows: list[tuple[bytes, int, int, int]]) -> bytes:
 
 
 def casc_install(root: Path, files: dict[str, bytes], frames: dict[str, list[tuple[str, int]]] | None = None,
-                 mode: str = "tail", product: str = "s2") -> dict:
+                 mode: str = "tail", product: str = "s2", build_info: str | None = None,
+                 root_data: bytes | None = None) -> dict:
     """A Battle.net install of ``files`` (names below SC2Data): ``frames`` gives a file's BLTE frames as (mode,
-    length) pieces (the default: one stored frame). Returns the keys written."""
+    length) pieces (the default: one stored frame); ``build_info`` the text of ``.build.info`` (``{build_key}``
+    and ``{version}`` filled in); ``root_data`` a root file of its own. Returns the keys written."""
     frames = frames or {}
     data_dir = root / "SC2Data"
     (data_dir / "data").mkdir(parents=True, exist_ok=True)
@@ -228,7 +236,8 @@ def casc_install(root: Path, files: dict[str, bytes], frames: dict[str, list[tup
         ckey, ekey = put(content, frames.get(name), table=bool(i % 2))
         enc_entries.append((ckey, ekey, len(content)))
         listed.append((name, ckey, len(content)))
-    root_data = mndx(listed, mode)
+    if root_data is None:
+        root_data = mndx(listed, mode)
     root_ckey, root_ekey = put(root_data, [("Z", len(root_data))])
     enc_entries.append((root_ckey, root_ekey, len(root_data)))
     enc = _encoding(enc_entries)
@@ -250,9 +259,11 @@ def casc_install(root: Path, files: dict[str, bytes], frames: dict[str, list[tup
         (data_dir / "data" / f"{bucket:02x}00000001.idx").write_bytes(_index_file(bucket, rows))
         # an older version of the bucket, which the reader must pass over
         (data_dir / "data" / f"{bucket:02x}00000000.idx").write_bytes(_index_file(bucket, []))
-    (root / ".build.info").write_text(
-        "Branch!STRING:0|Active!DEC:1|Build Key!HEX:16|CDN Key!HEX:16|Version!STRING:0|Product!STRING:0\n"
-        f"eu|1|{build_key}|{'0' * 32}|5.0.14.93272|{product}\n")
+    if build_info is None:
+        build_info = ("Branch!STRING:0|Active!DEC:1|Build Key!HEX:16|CDN Key!HEX:16|Version!STRING:0|Product!STRING:0\n"
+                      f"eu|1|{{build_key}}|{'0' * 32}|5.0.14.93272|{product}\n")
+    with open(root / ".build.info", "w", encoding="utf-8", newline="") as f:
+        f.write(build_info.replace("{build_key}", build_key))
     return {"build_key": build_key, "root": root_ckey, "files": {n: c for n, c, _s in listed}}
 
 
@@ -497,13 +508,26 @@ def game_files() -> dict[str, bytes]:
     }
 
 
-def install(root: Path, mode: str = "tail") -> dict[str, bytes]:
+# The .build.info of a real StarCraft II install (5.0.17.98745), as Battle.net writes it: Windows line ends, a
+# blank line at the end and the Product column EMPTY (its CDN Path, tpr/sc2, says which game it is). The build
+# key is the synthetic storage's; the CDN servers are left out.
+REAL_BUILD_INFO = (
+    "Branch!STRING:0|Active!DEC:1|Build Key!HEX:16|CDN Key!HEX:16|Install Key!HEX:16|IM Size!DEC:4|"
+    "CDN Path!STRING:0|CDN Hosts!STRING:0|CDN Servers!STRING:0|Tags!STRING:0|Armadillo!STRING:0|"
+    "Last Activated!STRING:0|Version!STRING:0|KeyRing!HEX:16|Product!STRING:0\r\n"
+    "us|1|{build_key}|de36748846d0782e2463277e452e8e1b|||tpr/sc2|level3.blizzard.com us.cdn.blizzard.com|"
+    "http://cdn.example/?maxhosts=4 https://cdn.example/?fallback=1|Windows code US? acct-USA? geoip-US? enUS "
+    "speech?:Windows code US? acct-USA? geoip-US? enUS text?|||5.0.17.98745||\r\n"
+    "\r\n")
+
+
+def install(root: Path, mode: str = "tail", build_info: str | None = None, **kw) -> dict[str, bytes]:
     """A StarCraft II install (CASC storage) of :func:`game_files`, some of them in several zlib and raw frames."""
     files = game_files()
     big = f"{LIB}/{ASSETS}/Units/Terran/Marine/Marine.m3"
     frames = {big: [("Z", 200), ("N", 100), ("Z", len(files[big]))],
               f"{VOID}/{ASSETS}/Units/Terran/Marine/Marine.m3": [("Z", 10 ** 9)]}
-    casc_install(root, files, frames, mode)
+    casc_install(root, files, frames, mode, build_info=build_info, **kw)
     (root / "StarCraft II.exe").write_bytes(b"MZ")
     return files
 

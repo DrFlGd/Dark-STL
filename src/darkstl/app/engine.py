@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import faulthandler
 import json
+import logging
 import os
 import sys
 import threading
@@ -86,6 +87,22 @@ def _command(line: bytes) -> str:
         return ""
 
 
+# loggers whose INFO lines go to the log too (what a StarCraft II folder's storage held, step by step)
+INFO_LOGGERS = ("darkstl.importers.sc2",)
+
+
+def log_to_stderr() -> None:
+    """Warnings (and the INFO lines of :data:`INFO_LOGGERS`) to stderr, which the app keeps as darkstl.log."""
+    root = logging.getLogger()
+    if not root.handlers:
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setLevel(logging.INFO)
+        handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+        root.addHandler(handler)
+    for name in INFO_LOGGERS:
+        logging.getLogger(name).setLevel(logging.INFO)
+
+
 def main(folders: list[str] | None = None) -> int:
     # The requests get stdin to themselves, and stdin becomes NUL. On Windows, while this thread
     # waits on the pipe, anything else that asks about it waits too: libgfortran (scipy, loaded
@@ -99,6 +116,7 @@ def main(folders: list[str] | None = None) -> int:
     sys.stdout.flush()
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
     sys.stdout = sys.stderr
+    log_to_stderr()
     if trace := os.environ.get("DARKSTL_ENGINE_TRACE"):  # every n seconds, where each thread is
         faulthandler.dump_traceback_later(float(trace), repeat=True)
     service = Service(Config.load(), cache_dir(), WindowHost())

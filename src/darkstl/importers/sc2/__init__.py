@@ -25,7 +25,8 @@ from ..base import Importer, ScanProgress
 from . import catalog, games, materials, names
 from .animation import Sc2Animations
 from .formats import m3
-from .store import NAME_SUFFIX, Store, open_store, split_path
+from .store import (NAME_SUFFIX, Store, is_loose_root, open_store, peek, remember_loose, split_path,
+                    storage_around)
 
 M3A_LOOK_UP = 1  # .m3a files are looked for in the model's folder and this many folders above
 
@@ -96,6 +97,10 @@ class Sc2Importer(Importer):
             sp = split_path(e.path)
             if sp is not None and store.has(sp[1]):
                 by_name[store.entry(sp[1]).name] = e
+            elif store.flat:
+                got = store.name_of(e.path)
+                if got is not None:
+                    by_name[got] = e
         found = names.model_names(store, list(by_name))
         for n in by_name:
             if n not in found:
@@ -111,6 +116,9 @@ class Sc2Importer(Importer):
         return out
 
     def folder_notes(self, folder: Path, found: list[CatalogEntry]) -> list[str]:
+        """The storage's problems when models were found; when none were, what was read, step by step, so the
+        note says which step came up empty (and the log has it all)."""
+        folder = Path(folder)
         ours = [e for e in found if e.importer == self.key]
         if ours:
             try:
@@ -118,11 +126,28 @@ class Sc2Importer(Importer):
             except FormatError:
                 return []
             return [f"StarCraft II: {n}" for n in store.notes[:3]]
-        if catalog.detect_game(Path(folder)) == games.GAME:
-            store = catalog.store_for_folder(Path(folder), self.cache)
-            if store is not None and store.notes:
-                return [f"StarCraft II: {n}" for n in store.notes[:3]]
+        if catalog.detect_game(folder) == games.GAME:
+            try:
+                store = catalog.store_for_folder(folder, self.cache)
+            except Exception as exc:  # noqa: BLE001 - said in the note
+                return [f"StarCraft II: this looks like the game's folder, but its files couldn't be listed: {exc}"]
+            if store is None:
+                return ["StarCraft II: this looks like the game's folder, but it has no SC2Data folder (the game's "
+                        "storage), no mods or campaigns folder (an extraction) and no .m3 models. It holds "
+                        f"{peek(folder)}. Please send this note to the Dark STL team."]
+            return [f"StarCraft II: {store.empty_note()}"]
+        install = storage_around(folder)
+        if install is not None:
+            return [f"StarCraft II: this folder is part of the game's storage. Add the game's folder, {install}, "
+                    "instead."]
         return []
+
+    def scan_state(self, folder: Path):
+        return {"loose": True} if is_loose_root(Path(folder)) else None
+
+    def restore_state(self, folder: Path, state) -> None:
+        if isinstance(state, dict) and state.get("loose"):
+            remember_loose(Path(folder))
 
     def can_open(self, path: Path) -> bool:
         path = Path(path)

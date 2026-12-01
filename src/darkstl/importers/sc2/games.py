@@ -2,7 +2,8 @@
 profile loader, so a file of the same name in the settings folder's ``profiles/`` folder replaces it.
 
 It holds what is a choice rather than the format: the files that say a folder is the game
-(``recognise``; ``products``: the ``.build.info`` product codes), the mods in the order they load (later ones
+(``recognise``; ``products``: the ``.build.info`` product codes; ``cdn_paths``: its CDN paths, ``tpr/sc2``, as
+the install leaves Product empty), the mods in the order they load (later ones
 override earlier ones; mods it doesn't name come after, campaigns last), which mods give a model's group a
 suffix (``groups``: campaign, Nova, Co-op), the language whose ``GameStrings.txt`` names models (``locale``),
 the size (``sc2.unit``: metres per model unit), the neutral team colour baked into team-coloured areas
@@ -26,6 +27,7 @@ class Profile:
     badge: str = "SC2"
     recognise_files: tuple[str, ...] = ("SC2Data", "StarCraft II.exe")
     products: tuple[str, ...] = ("s2",)
+    cdn: tuple[str, ...] = ("sc2",)  # .build.info's CDN Path's last part (tpr/sc2): the install leaves Product empty
     mods: tuple[str, ...] = ("core", "liberty", "libertymulti", "swarm", "swarmmulti", "void", "voidmulti")
     groups: dict = field(default_factory=dict)  # suffix -> mod names
     locale: str = "enus"
@@ -60,6 +62,8 @@ def profile() -> Profile:
         kw["recognise_files"] = tuple(str(f) for f in rec["files"] if str(f).strip())
     if rec.get("products"):
         kw["products"] = tuple(str(p).lower() for p in rec["products"])
+    if rec.get("cdn_paths"):
+        kw["cdn"] = tuple(str(p).lower().rstrip("/").rsplit("/", 1)[-1] for p in rec["cdn_paths"] if str(p).strip())
     if data.get("mods"):
         kw["mods"] = tuple(str(m).lower().split(".", 1)[0] for m in data["mods"])
     if isinstance(data.get("groups"), dict):

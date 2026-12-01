@@ -8,8 +8,9 @@ offset (64-bit as two halves) in the root; a MAR file is ``MAR\\0`` and a name d
 a package ("stripped" names), MAR 2 the full names. Each CKey entry is 32-bit flags (the package number in the low
 24 bits; 0x80000000 marks the last entry of a name), the content key and the full size; the entries of one
 stripped name are together, one per package that holds a file of that name, in the order of the stripped
-names' numbers. A file is found by its full name: the longest package that begins it, the rest looked up in
-MAR 1, and the entry of that package among the name's entries.
+names' numbers. A file is found by its full name: the longest package that begins it (without regard to case,
+separators after it taken off, as CascLib does), the rest looked up in MAR 1, and the entry of that package among
+the name's entries; an entry no full name reaches is named by its package and its MAR 1 name.
 
 The name dictionaries are LOUDS tries (the layout of the marisa-trie library, 0.2): a trie's nodes in
 breadth-first order as bit vectors (``louds``: per node a 1 for each child, then a 0; ``terminal``: which nodes
@@ -36,6 +37,7 @@ from ....errors import FormatError
 
 MAGIC = b"MNDX"
 MAR_MAGIC = b"MAR\0"
+MARISA_HEADER = b"We love Marisa.\0"
 LAST_ENTRY = 0x80000000
 PACKAGE_MASK = 0x00FFFFFF
 CKEY_ENTRY = np.dtype([("flags", "<u4"), ("ckey", "S16"), ("size", "<u4")])
@@ -212,7 +214,10 @@ def read_mar(data: bytes) -> list[str]:
     if data[:4] != MAR_MAGIC:
         raise FormatError("not a MAR name dictionary")
     last: Exception | None = None
-    for start in (4, 8):  # the dictionary follows the signature (a version word between them is allowed for)
+    starts = [4, 8]  # the dictionary follows the signature (a version word between them is allowed for)
+    if data[4:20] == MARISA_HEADER:  # marisa's own file header kept after the signature
+        starts.insert(0, 20)
+    for start in starts:
         try:
             trie = Trie(_Stream(data, start))
             keys = trie.keys()
@@ -233,66 +238,111 @@ class RootFile:
     size: int
 
 
-def read_root(data: bytes) -> list[RootFile]:
-    """Every file an MNDX root names."""
+def _split(name: str, packages: dict[str, int]) -> tuple[int, str] | None:
+    """The longest package a full name begins with (compared without regard to case, as CascLib does) and the
+    rest of the name with the separators after the package taken off."""
+    low = name.lower()
+    cuts = [i for i, c in enumerate(low) if c in "/\\"]
+    for i in reversed(cuts):
+        for end in (i + 1, i):  # a package written with its separator, or without
+            p = packages.get(low[:end])
+            if p is not None and end < len(low):
+                return p, name[end:].lstrip("/\\")
+    return None
+
+
+def read_root(data: bytes, stats: dict | None = None) -> list[RootFile]:
+    """Every file an MNDX root names. ``stats`` (when given) gets what was read, for the folder's notes."""
+    stats = stats if stats is not None else {}
+    stats["signature"] = bytes(data[:4]).decode("latin-1")
     if data[:4] != MAGIC:
-        raise FormatError("not an MNDX root file")
+        kind = "TVFS (a newer root layout)" if data[:4] == b"TVFS" else repr(bytes(data[:4]))
+        raise FormatError(f"the root file isn't MNDX: it starts with {kind}")
     header_version, format_version = struct.unpack_from("<II", data, 4)
+    stats["version"] = f"{header_version}.{format_version}"
     if header_version not in (1, 2) or not 1 <= format_version <= 2:
         raise FormatError(f"MNDX version {header_version}.{format_version} isn't one Dark STL reads")
     at = 12 + (8 if header_version == 2 else 0)
     (mar_off, mar_count, mar_size, ent_off, ent_count, name_count, ent_size) = struct.unpack_from("<7I", data, at)
     if mar_count != 3 or mar_size != 20 or ent_size != CKEY_ENTRY.itemsize:
-        raise FormatError("the MNDX root's tables aren't laid out as expected")
+        raise FormatError(f"the MNDX root's tables aren't laid out as expected ({mar_count} name dictionaries of "
+                          f"{mar_size} bytes, entries of {ent_size})")
     mars: dict[int, list[str]] = {}
+    order: list[list[str]] = []
     for i in range(mar_count):
         index, size_lo, size_hi, off_lo, off_hi = struct.unpack_from("<5I", data, mar_off + i * mar_size)
         size, off = size_lo | size_hi << 32, off_lo | off_hi << 32
         if off + size > len(data):
             raise FormatError("an MNDX name dictionary runs past the end of the root")
-        mars[index] = read_mar(data[off:off + size])
-    if set(mars) != {0, 1, 2}:
-        raise FormatError("the MNDX root doesn't hold its three name dictionaries")
+        names = read_mar(data[off:off + size])
+        mars[index] = names
+        order.append(names)
+    if set(mars) != {0, 1, 2}:  # numbered otherwise: taken in the order they're listed
+        mars = dict(enumerate(order))
     if ent_off + ent_count * ent_size > len(data):
         raise FormatError("the MNDX root's entries run past its end")
     entries = np.frombuffer(data, CKEY_ENTRY, ent_count, ent_off)
     flags = entries["flags"].astype(np.int64)
     starts = np.concatenate([[0], np.flatnonzero(flags & LAST_ENTRY) + 1])
-    if len(starts) - 1 < name_count:
-        raise FormatError("the MNDX root has fewer entry groups than names")
     packages, stripped, full = mars[0], mars[1], mars[2]
+    stats.update(packages=len(packages), stripped=len(stripped), full=len(full), entries=int(ent_count),
+                 groups=len(starts) - 1, name_count=int(name_count), package_samples=[p for p in packages if p][:3],
+                 full_samples=[n for n in full if n][:3])
+    if len(starts) - 1 < name_count:
+        raise FormatError(f"the MNDX root has fewer entry groups ({len(starts) - 1}) than names ({name_count})")
     stripped_index = {n: i for i, n in enumerate(stripped)}
+    stripped_lower: dict[str, int] = {}
+    for i, n in enumerate(stripped):
+        stripped_lower.setdefault(n.lower(), i)
+    package_index: dict[str, int] = {}
+    for i, p in enumerate(packages):
+        if p:
+            package_index.setdefault(p.lower(), i)
+    starts_l = starts.tolist()
+    pkg_of = (flags & PACKAGE_MASK).tolist()
+    used = np.zeros(ent_count, bool)
 
     def entry(name_i: int, package: int):
-        if name_i >= len(starts) - 1:
+        if name_i >= len(starts_l) - 1:
             return None
-        for e in range(int(starts[name_i]), int(starts[name_i + 1])):
-            if int(flags[e]) & PACKAGE_MASK == package:
+        for e in range(starts_l[name_i], starts_l[name_i + 1]):
+            if pkg_of[e] == package:
                 return e
         return None
 
-    by_len = sorted(((p, i) for i, p in enumerate(packages) if p), key=lambda t: -len(t[0]))
+    def file(name: str, e: int) -> RootFile:
+        used[e] = True
+        return RootFile(name, bytes(entries["ckey"][e]).ljust(16, b"\0"), int(entries["size"][e]))
+
     out: list[RootFile] = []
-    if full:
-        for name in full:
-            if not name:
+    no_package = no_stripped = 0
+    for name in full:  # each full name: its package and its name inside it (CascLib's FindMndxPackage)
+        if not name:
+            continue
+        got = _split(name, package_index)
+        if got is None:
+            no_package += 1
+            continue
+        pkg, rest = got
+        s = stripped_index.get(rest)
+        if s is None:
+            s = stripped_lower.get(rest.lower())
+        e = entry(s, pkg) if s is not None else None
+        if e is None:
+            no_stripped += 1
+            continue
+        out.append(file(name, e))
+    matched = len(out)
+    # every entry no full name came to: its package and its name joined (no file the root lists is lost)
+    for s, rest in enumerate(stripped):
+        if s >= len(starts_l) - 1:
+            break
+        for e in range(starts_l[s], starts_l[s + 1]):
+            if used[e]:
                 continue
-            pkg = next(((p, i) for p, i in by_len if name.startswith(p) and name[len(p):len(p) + 1] in ("/", "\\")),
-                       None)
-            if pkg is None:
-                continue
-            rest = name[len(pkg[0]):].lstrip("/\\")
-            s = stripped_index.get(rest)
-            e = entry(s, pkg[1]) if s is not None else None
-            if e is not None:
-                out.append(RootFile(name, bytes(entries["ckey"][e]).ljust(16, b"\0"), int(entries["size"][e])))
-    if not out:  # no full names: each stripped name joined to the packages its entries name
-        for s, rest in enumerate(stripped):
-            if s >= len(starts) - 1:
-                break
-            for e in range(int(starts[s]), int(starts[s + 1])):
-                p = int(flags[e]) & PACKAGE_MASK
-                if p < len(packages):
-                    out.append(RootFile(f"{packages[p]}/{rest}", bytes(entries["ckey"][e]).ljust(16, b"\0"),
-                                        int(entries["size"][e])))
+            p = pkg_of[e]
+            if p < len(packages) and rest:
+                pkg = packages[p].rstrip("/\\")
+                out.append(file(f"{pkg}/{rest.lstrip('/')}" if pkg else rest, e))
+    stats.update(matched=matched, joined=len(out) - matched, no_package=no_package, no_stripped=no_stripped)
     return out
