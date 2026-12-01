@@ -1314,6 +1314,7 @@ src/darkstl/
                 clipping), intersect.py (triangles passing through each other)
   textures/     DDS decoding, normal map -> height, grayscale height, UV coverage, texel size
   library.py    the library: game folders scanned by every importer, by game, kind and group
+  installs.py   where the games are installed (Steam libraries and manifests, Epic, GOG, Battle.net, Rockstar, Xbox), suggested when adding a folder
   configs.py    configurable models: configuration lists, finding their files, assembling a choice
   collect.py    copies the files chosen models need into the app's own library folder
   package.py    model packages: writing and reading them, the asset store (textures, animations)
@@ -1369,6 +1370,7 @@ Each release's notes are in [releases/](releases/).
 | 0.55 | Finish, Cut and the painted 3MF moved to Model Painter (Phase 8) |
 | 0.56 | StarCraft II, straight from its CASC storage (Phase 9) |
 | 0.57 | Fallout 3, New Vegas, Fallout 4 and Skyrim, straight from the installed games (Phase 10) |
+| 0.58 | Installed games found and suggested when adding a game folder |
 
 ### Where things stand (2026-11-09)
 

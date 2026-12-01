@@ -3,6 +3,7 @@ open a model in the 3D view, even it out, upscale its textures, displace and exp
 installed (pip install playwright && python -m playwright install chromium)."""
 
 import os
+import shutil
 import struct
 import time
 from pathlib import Path
@@ -47,6 +48,9 @@ def browser():
 @pytest.fixture
 def app(tmp_path, monkeypatch):
     monkeypatch.setenv("DARKSTL_HOME", str(tmp_path / "home"))
+    from darkstl import installs
+    monkeypatch.setattr(installs, "this_computer", lambda: installs.Sources())  # no real games suggested
+    monkeypatch.setattr(installs, "_cache", None)
     server = AppServer(Service(Config.load(), tmp_path / "home" / "cache"), 0).start()
     yield server
     server.shutdown()
@@ -321,6 +325,38 @@ SHOW_TWICE = """() => {
     return [b.min.x, b.max.x, b.min.z];
   });
 }"""
+
+
+def test_installed_games_are_suggested_when_adding_a_folder(page, app, weapon_dir, tmp_path, monkeypatch):  # noqa: F811
+    from darkstl import installs
+
+    steam = tmp_path / "Steam"
+    (steam / "steamapps" / "common").mkdir(parents=True)
+    ds3 = steam / "steamapps" / "common" / "DARK SOULS III"
+    shutil.copytree(weapon_dir, ds3)
+    monkeypatch.setattr(installs, "this_computer", lambda: installs.Sources(steam=[steam]))
+    page.wait_for_selector("#first-run")
+    page.click("#first-add-folder")
+    page.wait_for_selector("#folder-installs")
+    assert "DARK SOULS III" in page.inner_text("#folder-installs")
+    # choosing the game fills in its folder
+    page.select_option("#folder-game", "Dark Souls III")
+    assert page.input_value("#folder-path") == str(ds3.resolve())
+    page.wait_for_selector("text=Recognised as Dark Souls III.")
+    if os.environ.get("DARKSTL_SCREENSHOTS"):
+        page.locator("#add-folder-dialog").screenshot(path=os.path.join(os.environ["DARKSTL_SCREENSHOTS"], "add-folder-installs.png"))
+    # a game that isn't installed says so; Bloodborne says it's extracted from the PS4
+    page.fill("#folder-path", "")
+    page.select_option("#folder-game", "Elden Ring")
+    page.wait_for_selector("#folder-not-found")
+    page.select_option("#folder-game", "Bloodborne")
+    assert "PS4" in page.inner_text("#folder-not-found")
+    # one click on a suggestion fills in folder and game, and it's added
+    page.click("#folder-installs .install-pick")
+    assert page.input_value("#folder-path") == str(ds3.resolve())
+    page.wait_for_selector("text=Recognised as Dark Souls III.")
+    page.click("#add-folder-dialog-ok")
+    page.wait_for_selector('#kind-tiles [data-sub="Weapons"]')
 
 
 def test_settings_and_themes(page, app, weapon_dir):  # noqa: F811

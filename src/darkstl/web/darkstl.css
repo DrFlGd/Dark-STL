@@ -478,3 +478,11 @@ a.card-tag:hover { border-color: var(--graphite); color: var(--ink); }
 @media (max-width: 700px) { .settings-tab small { display: none; } }
 .tag-chips { flex-wrap: wrap; margin: 4px 0; }
 .tag-chip.off { opacity: .6; }
+
+/* Add a game folder: the games found installed on this computer */
+.install-list { max-height: 200px; overflow-y: auto; }
+.install-list li { padding: 0; }
+.install-pick { flex: 1; min-width: 0; display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: baseline;
+  text-align: left; padding: 5px 8px; border-radius: 6px; }
+.install-pick .install-path { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.install-pick.active { background: color-mix(in srgb, var(--focus) 14%, transparent); }

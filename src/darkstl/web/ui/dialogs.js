@@ -71,6 +71,20 @@ function AddFolder({ game: forGame, collected = false }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [progress, setProgress] = useState("");
+  const [installs, setInstalls] = useState(null); // where the games are installed on this computer (null: still looking)
+  const [suggested, setSuggested] = useState(""); // the path last filled in from a suggestion, so a new game replaces it
+  useEffect(() => {
+    if (collected) return;
+    let live = true;
+    api("game_installs").then((r) => { if (live) setInstalls(r.installs || []); }).catch(() => live && setInstalls([]));
+    return () => { live = false; };
+  }, []);
+  const suggest = (s) => { setPath(s.path); setSuggested(s.path); setGame(s.game); setTouched(true); };
+  const pickGame = (g) => {
+    setGame(g); setTouched(true);
+    const s = (installs || []).find((i) => i.game === g && !i.added) || (installs || []).find((i) => i.game === g);
+    if (s && (!path.trim() || path === suggested)) { setPath(s.path); setSuggested(s.path); }
+  };
   const look = async (p) => {
     setError(null);
     if (!p.trim()) { setCheck(null); return; }
@@ -117,6 +131,7 @@ function AddFolder({ game: forGame, collected = false }) {
     : html`<p class="muted">Choose the game's install folder, any folder of model files you extracted from it,
       or a folder of models Dark STL collected before. Dark STL lists what it finds by game and type; nothing in the folder is changed.
       When the game keeps its models in archives (Dark Souls, Dark Souls II and III, Sekiro, Elden Ring), Dark STL offers to unpack them next.</p>`}
+    ${!collected ? html`<${Installs} installs=${forGame ? installs?.filter((i) => i.game === forGame) : installs} path=${path} busy=${busy} onPick=${suggest} />` : null}
     <div class="field-block"><label class="field-label" for="folder-path">Folder</label>
       <div class="field-row"><input type="text" id="folder-path" placeholder=${dialogs ? "Choose with Browse…, or paste a path" : "Paste the folder's path, e.g. D:\\Steam\\steamapps\\common\\DARK SOULS REMASTERED"}
         value=${path} onInput=${(e) => setPath(e.target.value)} disabled=${busy} />
@@ -129,7 +144,10 @@ function AddFolder({ game: forGame, collected = false }) {
     ${several ? html`<div class="field-block" id="folder-collections"><span class="field-label">Collected files for</span>
       <ul class="ls-list">${check.collections.map((c) => html`<li key=${c.path}><span>${c.game}</span><span class="muted">${plural(c.models, "model")} collected</span></li>`)}</ul></div>`
     : html`<div class="field-block"><label class="field-label" for="folder-game">Game</label>
-      <${GamePicker} id="folder-game" value=${game} onChange=${(g) => { setGame(g); setTouched(true); }} />
+      <${GamePicker} id="folder-game" value=${game} onChange=${pickGame} />
+      ${!collected && installs && game && !check?.game && !installs.some((i) => i.game === game) && info().games?.includes(game) && game !== "Other models"
+        ? html`<small class="muted" id="folder-not-found">${game === "Bloodborne" ? "Bloodborne is a PS4 game, so there's no install to find: choose the folder you extracted its files into."
+          : `${game} wasn't found in the Steam, Epic, GOG, Battle.net, Rockstar or Xbox folders on this computer: choose its folder with Browse…`}</small>` : null}
       <small class="muted" id="folder-recognised">${check?.collection ? `Files Dark STL collected for ${check.collection.game} (${plural(check.collection.models, "model")}).`
         : check?.game ? `Recognised as ${check.game}.`
         : check?.unreal ? html`<span id="folder-unreal">An Unreal Engine game Dark STL has no profile for${check.unreal.project ? ` (its project is ${check.unreal.project})` : ""}. Give it its name:
@@ -142,6 +160,24 @@ function AddFolder({ game: forGame, collected = false }) {
       <span>Collect new files into this folder too<small class="muted">${where}</small></span></label>` : null}
     ${busy ? html`<p class="muted" id="folder-progress">${progress || "Looking for models…"}</p>` : null}
   <//>`;
+}
+
+/** The games found installed on this computer (Steam, Epic, GOG, Battle.net...): one click fills in the folder and game. */
+function Installs({ installs, path, busy, onPick }) {
+  const [all, setAll] = useState(false);
+  if (installs === null || installs === undefined) return html`<p class="muted" id="folder-installs-looking">Looking for installed games…</p>`;
+  if (!installs.length) return null;
+  const fresh = installs.filter((i) => !i.added);
+  const shown = all ? installs : fresh;
+  return html`<div class="field-block" id="folder-installs"><span class="field-label">Installed on this computer</span>
+    ${shown.length ? html`<ul class="ls-list install-list">${shown.map((i) => html`<li key=${i.path}>
+      <button type="button" class=${`ghost install-pick${path === i.path ? " active" : ""}`} disabled=${busy} title=${`Use ${i.path}`}
+        onClick=${() => onPick(i)}><strong>${i.game}</strong><small class="muted">${i.store}${i.added ? " · in the library" : ""}</small>
+        <small class="muted install-path">${i.path}</small></button></li>`)}</ul>`
+    : html`<small class="muted">Every game found here is in the library already.</small>`}
+    ${fresh.length < installs.length ? html`<button type="button" class="link-btn" id="folder-installs-all" onClick=${() => setAll(!all)}>
+      ${all ? "Hide the ones in the library" : `Also show ${installs.length - fresh.length} already in the library`}</button>` : null}
+  </div>`;
 }
 
 function ChangeGame({ path, game: current }) {
