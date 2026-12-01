@@ -11,7 +11,7 @@
 // fit it) has a Configure tab first, to choose its parts (configure.js).
 import { html, useState, useEffect, useLayoutEffect, useRef, useMemo } from "../lib/html.js";
 import { useStore } from "../lib/store.js";
-import { ui, setPref, resolvedTheme, rememberOpened } from "./state.js";
+import { ui, setPref, resolvedTheme, rememberOpened, browsedIds } from "./state.js";
 import { routeHash, placeRoute, modelOf } from "./context.js";
 import { Icon } from "./icons.js";
 import { collectModelItem, modelFilesItem, redrawModelItem, arrangeModel, combineModels } from "./games.js";
@@ -20,7 +20,7 @@ import { api, binUrl, info, plural, bytesText, followJob, stopJob, toast, showIn
 import { PeekBanner } from "./opengame.js";
 import { FixButton } from "./fixes.js";
 import { CommandBar } from "./layout.js";
-import { openMenu } from "./actions.js";
+import { openMenu, usePageKeys } from "./actions.js";
 import { Inspector, useWidth } from "./inspector.js";
 import { Viewer, THICKNESS_COLORS, addTurn } from "../viewer.js";
 import { ConfigureTab } from "./configure.js";
@@ -194,6 +194,8 @@ export function ModelPage({ route }) {
     redrawModelItem(m),
     { sep: true },
     { id: "open-file", label: "Open another model…", icon: "file", run: () => ui.set({ dialog: { type: "open-file" } }) },
+    { id: "keys", label: "Keys…", sub: "PageUp and PageDown for the next model, 1 – 9 for the panels (or press ?)",
+      run: () => ui.set({ dialog: { type: "keys", title: "Keys on a model's page", keys: MODEL_KEYS } }) },
     ...(entry ? [{ sep: true }, ...markItems(entry)] : []),
     ...(entry && !m.configuration ? [{ sep: true },
       { id: "arrange", label: "Rename or move…", sub: "its in-game name, a folder of your own", icon: "edit", run: () => arrangeModel(entry) },
@@ -434,17 +436,12 @@ function Workspace({ m, variant, switching }) {
         setResult((x) => (x && x.variation === v.id ? { ...x, variation: null } : x));
       } } }),
   };
-  return html`<div class="model-workspace" ref=${box}>
-    <section class="workspace-viewing-area">
-      <${Stage} m=${m} variant=${variant} which=${which} setWhich=${setWhich} args=${args} result=${result} stats=${stats} posed=${posed} onBusy=${setBusy}
-        viewer=${viewer} onBounds=${setBounds} boneView=${boneView} onBonePick=${setBoneSel} onBoneTurn=${turnBone}
-        cleaned=${clean.length > 0} printScale=${printScale} />
-    </section>
-    <${Inspector} page="model" crowded=${crowded} label="Panels" tabs=${[
+  const tabs = [
       ...(m.configuration ? [{ id: "configure", label: "Configure", icon: "layers", group: GROUP.model, body: html`<${ConfigureTab} m=${m} switching=${switching} />` }]
         : m.configurable_as?.length ? [{ id: "configure", label: "Configure", icon: "layers", group: GROUP.model, body: html`<${ConfigureLinks} m=${m} />` }] : []),
       { id: "model", label: "Model", icon: "box", group: GROUP.model, body: html`<${ModelTab} m=${m} off=${off} flags=${flags} setFlags=${setFlags} stats=${stats} printScale=${printScale} />` },
-      { id: "textures", label: "Textures", icon: "image", group: GROUP.model, body: html`<${TexturesTab} ...${shared} over=${over} upscale=${upscale} />` },
+      { id: "textures", label: "Textures", icon: "image", group: GROUP.model, body: html`<${TexturesTab} ...${shared} over=${over} upscale=${upscale} />`,
+        badge: !m.textures.length ? "No textures were found for this model" : m.missing_textures?.length ? `${plural(m.missing_textures.length, "texture")} it names weren't found` : null },
       ...(m.animated || m.posable || m.sockets?.length || m.attachments?.length ? [{ id: "pose", label: "Pose", icon: "play", group: GROUP.model,
         body: html`<${PoseTab} m=${m} posed=${posed} changePose=${changePose} busy=${busy} call=${call} args=${args} setOpen=${setPoseOpen}
           boneList=${boneList} boneSel=${boneSel} setBoneSel=${setBoneSel} places=${places} setPlaces=${setPlaces} />` }] : []),
@@ -454,9 +451,57 @@ function Workspace({ m, variant, switching }) {
       { id: "displace", label: "Displace", icon: "stack", group: GROUP.edit, body: html`<${DisplaceTab} ...${shared} result=${result} stale=${!!result && !!resultKey && resultKey !== args.key}
         over=${over} setOver=${setOver} strengths=${strengths} setStrengths=${setStrengths} generate=${generate} variation=${variation} />` },
       { id: "export", label: "Export", icon: "download", group: GROUP.out, body: html`<${ExportTab} m=${m} args=${args} result=${result} which=${which} pose=${pose} posed=${posed} call=${call}
-        stats=${stats} printScale=${printScale} />` },
-    ]} />
+        stats=${stats} printScale=${printScale} run=${run} />` },
+    ];
+  usePageKeys((e) => modelKeys(e, { m, tabs, result, which, setWhich, viewer }));
+  return html`<div class="model-workspace" ref=${box}>
+    <section class="workspace-viewing-area">
+      <${Stage} m=${m} variant=${variant} which=${which} setWhich=${setWhich} args=${args} result=${result} stats=${stats} posed=${posed} onBusy=${setBusy}
+        viewer=${viewer} onBounds=${setBounds} boneView=${boneView} onBonePick=${setBoneSel} onBoneTurn=${turnBone}
+        cleaned=${clean.length > 0} printScale=${printScale} />
+    </section>
+    <${Inspector} page="model" crowded=${crowded} label="Panels" tabs=${tabs} />
   </div>`;
+}
+
+export const MODEL_KEYS = [
+  ["PageUp", "The model before this one in the list you opened it from"],
+  ["PageDown", "The model after it"],
+  ["1 – 9", "The panels, in their order (Model, Textures, Pose…)"],
+  ["E", "Show the original or the enhanced model"],
+  ["F", "Frame the model (the three-quarter view)"],
+  ["T", "Look from the top; R from the front"],
+  ["/", "Search"],
+  ["?", "These keys"],
+];
+
+/** The model page's keys (MODEL_KEYS). */
+function modelKeys(e, { m, tabs, result, which, setWhich, viewer }) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const key = e.key;
+  if (key === "PageUp" || key === "PageDown") {
+    const ids = browsedIds();
+    const at = ids.indexOf(m.entry?.id || m.id);
+    if (at < 0) { toast("PageUp and PageDown go through the list a model was opened from: open one from a list first.", 5000); e.preventDefault(); return; }
+    const next = ids[at + (key === "PageDown" ? 1 : -1)];
+    e.preventDefault();
+    if (next) location.hash = routeHash(`model:${next}`);
+    else toast(key === "PageDown" ? "That was the last model in the list." : "That was the first model in the list.", 2500);
+    return;
+  }
+  if (/^[1-9]$/.test(key)) {
+    const tab = tabs[Number(key) - 1];
+    if (tab) { e.preventDefault(); goTab(tab.id); }
+    return;
+  }
+  const k = key.toLowerCase();
+  if (k === "e") {
+    if (!result) { toast("Enhance the model first (Mesh or Displace panel): then E shows the original or the enhanced model.", 4000); return; }
+    setWhich(which === "enhanced" ? "original" : "enhanced");
+  } else if (k === "f") viewer.current?.view("iso");
+  else if (k === "t") viewer.current?.view("top");
+  else if (k === "r") viewer.current?.view("front");
+  else if (key === "?") ui.set({ dialog: { type: "keys", title: "Keys on a model's page", keys: MODEL_KEYS } });
 }
 
 /** The Configure tab of a model that configurable models are built on: open one to choose its parts. */
@@ -621,6 +666,9 @@ function Stage({ m, variant, which, setWhich, args, result, stats, posed, onBusy
       </div>
       <div class=${`stage-bar${roomy ? "" : " one-row"}`} id="stage-bar" ref=${barBox}>
         <span class="stage-what" id="stage-size" title=${`${size?.triangles ? `${sizeText([size.x, size.y, size.z])}, ${plural(size.triangles, "triangle")}` : sizeText(stats?.size_mm)}: width × depth × height, as exported in millimetres${scaled ? `; in the game ${sizeText(game)}` : ""}`}><span class="stage-dims">${size?.triangles ? sizeText([size.x, size.y, size.z]) : sizeText(stats?.size_mm)}</span>${scaled ? html`<span class="muted stage-game" id="stage-game" title="How tall it is in the game, before the Clean tab scaled it to print">\u00a0· game ${mm(game[2])} mm</span>` : null}${size?.triangles ? html`<span class="muted stage-tris" id="stage-tris">\u00a0· ${plural(size.triangles, "triangle")}</span>` : null}${poseLabel(posed) ? html`<span class="muted stage-pose" id="stage-pose" title="The pose shown (Pose tab)">\u00a0· ${poseLabel(posed)}</span>` : null}</span>
+        ${m.notes.length ? html`<button type="button" class="chip-btn stage-notes" id="stage-notes" title=${m.notes.join("\n")}
+          onClick=${() => { goTab("model"); setTimeout(() => document.getElementById("model-notes")?.scrollIntoView({ block: "start", behavior: "smooth" }), 250); }}>
+          ${Icon.alert(13)} ${plural(m.notes.length, "note")}</button>` : null}
         <span class="stage-tools">
           ${seg("show-which", "Show", [["original", "Original", cleaned ? "The model as the game has it, cleaned up (Clean tab)" : "The model as the game has it"],
             ["enhanced", "Enhanced", result ? "The enhanced model (Mesh and Displace tabs)" : "Make it first (Mesh or Displace tab)", !result]], which, setWhich)}
@@ -1325,6 +1373,9 @@ function DisplaceTab({ m, args, stats, s, set, run, setRun, call, sendSettings, 
         title="1 makes the relief the normal map describes; more exaggerates it." onChange=${(v) => set({ strength: v })} />` : null}
       ${s.source === "height" ? html`<${NumberField} id="height-range" label="Height range" value=${s.height_range_mm} step=${0.1} min=${0} max=${100} unit="mm"
         title="How far white stands above black." onChange=${(v) => set({ height_range_mm: v })} />` : null}
+      ${s.source !== "none" && m.materials.length && m.materials.every((mat, i) => !detailOf(mat, i)) ? html`<p class="warn-note" id="displace-nothing">
+        None of this model's materials has a ${s.source === "height" ? "height map" : "normal map"}, so displacing would leave the evened-out mesh as it is.
+        Choose a texture for a material below, or find the model's textures (<a href="#" onClick=${(e) => { e.preventDefault(); goTab("textures"); }}>Textures panel</a>).</p>` : null}
       ${s.source !== "none" ? html`<div class="field-block" id="detail-maps"><span>Detail texture for each material</span>
         <div class="mat-row mat-head" id="detail-maps-head" aria-hidden="true"><span>Material</span>
           <span title="The texture whose relief is pushed into this material's part of the model">Texture</span>
@@ -1467,7 +1518,7 @@ export function shortPath(p) {
  *  there when it knows where Model Painter is (Settings): Model Painter makes it watertight, cuts it into pieces and
  *  paints it for a colour printer (Dark STL's Finish and Cut tabs and its painted 3MF moved there in 0.55.0). Or as
  *  STL, OBJ, PLY or GLB, in a folder. */
-function ExportTab({ m, args, result, which, pose, posed, call, stats, printScale = 1 }) {
+function ExportTab({ m, args, result, which, pose, posed, call, stats, printScale = 1, run = null }) {
   const saved = useStore(ui, (s) => s.exportOpts);
   const o = { ...EXPORT, ...(saved || {}) };
   const set = (patch) => setPref({ exportOpts: { ...o, ...patch } });
@@ -1536,6 +1587,8 @@ function ExportTab({ m, args, result, which, pose, posed, call, stats, printScal
       ${!where.painter && done.preset ? painterHint : null}</div>` : null;
   return html`<div class="tab-pad" id="export-tab">
     <${WorkingOn} id="export-working" which=${which} note=${which === "original" && !result ? "Make the enhanced model first (Mesh or Displace tab) to export the detailed version." : null} />
+    ${run && ["mesh", "displace"].includes(run.kind) ? html`<p class="info-note small" id="export-while-enhancing">The model is being enhanced now. Export
+      ${result ? "exports the enhanced model shown until then; export again once it's done for the new one" : "exports the original until it's done"}.</p>` : null}
     <section class="insp-section" id="export-painter"><h3>For Model Painter</h3>
       <p id="painter-why">To make it watertight, cut it into pieces or paint it for a colour printer, export it for Model Painter.</p>
       <p class="muted">A GLB with the textures and materials, Y up, named <b>${name.trim() || `${base}${poseSuffix(pose, posed)}`}_for_painter.glb</b>.</p>

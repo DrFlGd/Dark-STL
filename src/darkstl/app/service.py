@@ -50,6 +50,7 @@ from . import painter, report
 from .bulk import QueueCommands
 from .organise import OrganiseCommands
 from .peek import PeekCommands
+from .gamecheck import GameCheckCommands
 from .config import Config, config_dir, filelists_dir, models_dir
 from .meshpack import pack_mesh
 
@@ -466,6 +467,7 @@ def model_json(m: SourceModel, mesh: TriMesh) -> dict:
                        "guessed": x.guessed, "details": x.details} for x in m.materials],
         "textures": [{"key": k, "name": t.name, "source": t.source} for k, t in sorted(m.textures.items())],
         "info": m.info, "notes": m.notes, "stats": mesh_stats(mesh), "animated": m.animations is not None,
+        "missing_textures": list(getattr(m, "missing_textures", None) or [])[:50],
         "configuration": m.configuration,
         # bones the Pose tab can adjust (a model with a skeleton, animated or not), and what is attached to it
         "posable": _posable(m, mesh), "bones": len(m.rig.names) if m.rig is not None else 0,
@@ -508,7 +510,7 @@ def mesh_stats(mesh: TriMesh) -> dict:
 
 # ------------------------------------------------------------------ service
 
-class Service(OrganiseCommands, QueueCommands, PeekCommands):
+class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
     BYTES = {"model_mesh", "texture", "thumb", "texture_crop", "texture_preview", "variation_thumb"}
     # opening a model and what its page shows first: library previews pause while these run
     FOREGROUND = {"model_open", "model_mesh", "model_stats", "model_animations", "texture", "texture_info",
@@ -621,6 +623,7 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands):
                 "library_dir": str(lib), "library_files": files, "library_bytes": size,
                 "previews": str(self.thumbs.folder), "settings_file": str(self.config.path or ""),
                 "posed_previews": bool(self.config.posed_previews),
+                "check_updates": bool(self.config.check_updates),
                 **self._painter_settings(), **self._unreal_settings(), "profiles": self._profiles_settings()}
 
     def _profiles_settings(self) -> dict:
@@ -774,11 +777,29 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands):
                 raise AppError(f"There is no program at {path}: choose Model Painter.exe where Model Painter is "
                                "installed.")
             self.config.model_painter = path
+        if "check_updates" in args:  # the daily look for a newer release (update.py)
+            self.config.check_updates = bool(args["check_updates"])
         if "posed_previews" in args:  # characters' previews drawn again posed (or not) when next shown
             self.config.posed_previews = bool(args["posed_previews"])
         self._set_unreal(args)
         self.config.save()
         return self.cmd_settings_get({})
+
+    def cmd_update_check(self, args: dict) -> dict:
+        """Whether a newer Dark STL is out (GitHub's releases, asked at most once a day: see update.py). ``force``:
+        ask now (About's Check now), even with the daily look turned off in Settings."""
+        from . import update
+        from .config import config_dir
+
+        force = bool(args.get("force"))
+        if not force and not self.config.check_updates:
+            return {"off": True, "current": __version__, "newer": False}
+        kept = (self.config.path.parent if self.config.path else config_dir()) / "update.json"
+        if os.environ.get("DARKSTL_OFFLINE"):  # (the tests)
+            def fetch():
+                raise OSError("offline")
+            return update.check(kept, force=force, fetch=fetch)
+        return update.check(kept, force=force)
 
     def _use_oodle(self, path: str) -> None:
         from ..importers.fromsoft.formats import oodle
@@ -1145,23 +1166,55 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands):
             todo = [(Path(b["path"]), b["game"]) for b in check["below"]]
             return {"job": self._scan(todo, None, f"Scanning {len(todo)} games in {path.name}").id}
         game = str(args.get("game") or check["game"] or path.name).strip()
-        if check.get("unreal") and not check["game"]:
-            self._add_unreal_profile(game, check["unreal"])
-        return {"job": self._scan([(path, game)], None, f"Scanning {path.name}").id}
+        written = self._add_unreal_profile(game, check["unreal"]) if check.get("unreal") and not check["game"] else None
+        if written is None:
+            return {"job": self._scan([(path, game)], None, f"Scanning {path.name}").id}
 
-    def _add_unreal_profile(self, game: str, info: dict) -> None:
+        def scan_kept_if_found(job: Job) -> dict:
+            """The scan, with the profile written for it kept only when it found models (a scan that failed, was
+            stopped or found nothing takes it away again, so a wrong guess doesn't stay in the settings folder)."""
+            try:
+                out = self._scan_into(job, [(path, game)])
+            except BaseException:
+                self._drop_made_profile(game)
+                raise
+            with self.lock:
+                found = any(e.game == game for e in self.library.entries)
+            if not found:
+                self._drop_made_profile(game)
+            return out
+
+        return {"job": self._scan_job(f"Scanning {path.name}", scan_kept_if_found).id}
+
+    def _add_unreal_profile(self, game: str, info: dict) -> Path | None:
         """A game profile in the settings folder for an Unreal game no profile named, added as ``game``, so its
-        folder is recognised from now on (and its sorting can be changed in the file). Nothing when a profile
-        names the game already (or another importer reads it)."""
+        folder is recognised from now on (and its sorting can be changed in the file); its path. Nothing when a
+        profile names the game already (or another importer reads it)."""
         from ..importers import profiles
         from ..importers.unreal.catalog import new_profile
 
         if game in known_games() or profiles.get(game) is not None:
-            return
+            return None
         try:
-            profiles.write_user_profile(new_profile(game, info))
+            return profiles.write_user_profile(new_profile(game, info))
         except OSError:
             logging.getLogger(__name__).warning("Couldn't write a game profile for %s", game, exc_info=True)
+            return None
+
+    def _drop_made_profile(self, game: str) -> None:
+        """Take away the profile Dark STL wrote for ``game`` when its folder was added (one the user wrote or
+        changed by hand is kept: it no longer says Dark STL made it)."""
+        from ..importers import profiles
+
+        prof = profiles.get(game)
+        if prof is None or prof.shipped or prof.source is None or not prof.data.get("made_by_dark_stl"):
+            return
+        try:
+            prof.source.unlink()
+            log.info("Removed the game profile made for %s (%s)", game, prof.source)
+        except OSError:
+            log.warning("Couldn't remove the game profile %s", prof.source, exc_info=True)
+        profiles.forget()
 
     def cmd_folder_rescan(self, args: dict) -> dict:
         path = Path(str(args.get("path") or ""))
@@ -1215,8 +1268,12 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands):
         with self.lock:
             if path not in self.library.roots:
                 raise AppError(f"{path} isn't one of the game folders.")
+            game = self.library.roots[path]
             self.library.remove_root(path)
             self._save_folders()
+            others = game in self.library.roots.values()
+        if not others:
+            self._drop_made_profile(game)  # (a game profile made when its folder was added goes with it)
         from ..importers.borderlands.ue4 import vfs
 
         vfs.forget(path)  # the containers it kept open, so the game can be uninstalled with the app running

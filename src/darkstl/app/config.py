@@ -66,6 +66,7 @@ class Config:
     model_painter: str = ""  # Model Painter's program, to open exports in (empty: found by itself, painter.py)
     prefs: dict = field(default_factory=dict)  # the page's own preferences
     posed_previews: bool = True  # draw characters' previews in a resting frame of an idle animation
+    check_updates: bool = True  # look once a day for a newer release on GitHub (update.py)
     last_enhance: dict = field(default_factory=dict)  # game -> the settings it was last generated with (bulk Enhance)
     opened: list = field(default_factory=list)  # model files opened on their own: [{"path", "game"}], newest first
     path: Path | None = field(default=None, repr=False, compare=False)
@@ -78,11 +79,12 @@ class Config:
         except (OSError, ValueError):
             raw = {}
         keys = ("game_folders", "texture_dirs", "oodle", "export_dir", "library_dir", "model_painter", "prefs",
-                "posed_previews", "last_enhance", "opened")
+                "posed_previews", "check_updates", "last_enhance", "opened")
         known = {k: raw[k] for k in keys if k in raw}
         cfg = cls(**known)
         cfg.game_folders = [f for f in cfg.game_folders if isinstance(f, dict) and f.get("path")]
         cfg.posed_previews = bool(cfg.posed_previews)
+        cfg.check_updates = bool(cfg.check_updates)
         cfg.opened = [o for o in cfg.opened if isinstance(o, dict) and o.get("path")][:OPENED] \
             if isinstance(cfg.opened, list) else []
         # what Finish, Cut and the painted 3MF kept (moved to Model Painter in 0.55.0): ignored, and gone once saved

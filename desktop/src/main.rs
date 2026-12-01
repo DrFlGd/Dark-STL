@@ -12,7 +12,9 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::ffi::OsString;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, RunEvent, State};
 use tauri_plugin_dialog::DialogExt;
@@ -26,19 +28,50 @@ enum Answer {
 }
 
 const STOPPED: &str = "Dark STL's engine has stopped. Close Dark STL and start it again.";
+/// Said to the requests that were waiting when the engine stopped and the window started it again (the page reloads
+/// on it: platform-desktop.js looks for its start).
+const RESTARTED: &str = "Dark STL's engine stopped unexpectedly and was started again. What it printed is kept as \
+darkstl.crash.log (a problem report includes it). Try that again.";
+const RESTARTS: usize = 3; // started again at most this many times in RESTART_WINDOW, then left stopped
+const RESTART_WINDOW: Duration = Duration::from_secs(120);
 
-/// The engine process and the requests waiting for its answers.
+/// The engine process and the requests waiting for its answers. When it stops unexpectedly (a crash in a native
+/// library, say) it's started again, its output kept as darkstl.crash.log (see log_file).
 struct Engine {
     stdin: Mutex<Option<ChildStdin>>,
     child: Mutex<Option<Child>>,
     waiting: Mutex<HashMap<u64, oneshot::Sender<Answer>>>,
     next: AtomicU64,
-    failed: Option<String>,
+    failed: Mutex<Option<String>>,
+    program: OsString,
+    args: Vec<OsString>,
+    stopping: AtomicBool,
+    restarts: Mutex<Vec<Instant>>,
 }
 
 impl Engine {
-    fn start(mut command: Command) -> Arc<Engine> {
-        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(log_file());
+    fn start(program: OsString, args: Vec<OsString>) -> Arc<Engine> {
+        let engine = Arc::new(Engine {
+            stdin: Mutex::new(None),
+            child: Mutex::new(None),
+            waiting: Mutex::new(HashMap::new()),
+            next: AtomicU64::new(1),
+            failed: Mutex::new(None),
+            program,
+            args,
+            stopping: AtomicBool::new(false),
+            restarts: Mutex::new(Vec::new()),
+        });
+        engine.spawn(false);
+        engine
+    }
+
+    /// Start the engine process (``again``: after it stopped unexpectedly) and read its answers in a thread.
+    fn spawn(self: &Arc<Self>, again: bool) -> bool {
+        let mut command = Command::new(&self.program);
+        // (started again: without the files the app was started with, which were opened already)
+        let args = if again { &self.args[..1] } else { &self.args[..] };
+        command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(log_file(again));
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -46,33 +79,40 @@ impl Engine {
         }
         match command.spawn() {
             Ok(mut child) => {
-                let stdin = child.stdin.take();
                 let stdout = child.stdout.take().expect("piped stdout");
-                let engine = Arc::new(Engine {
-                    stdin: Mutex::new(stdin),
-                    child: Mutex::new(Some(child)),
-                    waiting: Mutex::new(HashMap::new()),
-                    next: AtomicU64::new(1),
-                    failed: None,
-                });
-                let reader = engine.clone();
+                *self.stdin.lock().unwrap() = child.stdin.take();
+                *self.child.lock().unwrap() = Some(child);
+                let reader = self.clone();
                 std::thread::spawn(move || reader.read_answers(stdout));
-                engine
+                true
             }
-            Err(e) => Arc::new(Engine {
-                stdin: Mutex::new(None),
-                child: Mutex::new(None),
-                waiting: Mutex::new(HashMap::new()),
-                next: AtomicU64::new(1),
-                failed: Some(format!("Dark STL's engine didn't start ({:?}: {e}).", command.get_program())),
-            }),
+            Err(e) => {
+                *self.failed.lock().unwrap() = Some(format!("Dark STL's engine didn't start ({:?}: {e}).", self.program));
+                false
+            }
         }
+    }
+
+    /// Whether the engine may be started again now: not while the app is closing, and not more than RESTARTS
+    /// times in RESTART_WINDOW (an engine that stops at once each time is left stopped).
+    fn may_restart(&self) -> bool {
+        if self.stopping.load(Ordering::SeqCst) {
+            return false;
+        }
+        let mut times = self.restarts.lock().unwrap();
+        let now = Instant::now();
+        times.retain(|t| now.duration_since(*t) < RESTART_WINDOW);
+        if times.len() >= RESTARTS {
+            return false;
+        }
+        times.push(now);
+        true
     }
 
     /// One command; `bin` for the ones that answer with bytes.
     async fn call(&self, cmd: &str, args: Value, bin: bool) -> Answer {
-        if let Some(e) = &self.failed {
-            return Answer::Error(503, e.clone());
+        if let Some(e) = self.failed.lock().unwrap().clone() {
+            return Answer::Error(503, e);
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
@@ -89,8 +129,9 @@ impl Engine {
         rx.await.unwrap_or_else(|_| Answer::Error(503, STOPPED.into()))
     }
 
-    /// Hands each answer to the request waiting for it, until the engine's stdout ends.
-    fn read_answers(&self, stdout: ChildStdout) {
+    /// Hands each answer to the request waiting for it, until the engine's stdout ends; then, unless the app is
+    /// closing, starts the engine again (see may_restart).
+    fn read_answers(self: Arc<Self>, stdout: ChildStdout) {
         let mut out = BufReader::new(stdout);
         let mut line = String::new();
         loop {
@@ -127,12 +168,21 @@ impl Engine {
             }
         }
         self.stdin.lock().unwrap().take();
+        if let Some(mut child) = self.child.lock().unwrap().take() {
+            let _ = child.wait();
+        }
+        let again = self.may_restart();
+        let words = if again { RESTARTED } else { STOPPED };
         for (_, tx) in self.waiting.lock().unwrap().drain() {
-            let _ = tx.send(Answer::Error(503, STOPPED.into()));
+            let _ = tx.send(Answer::Error(503, words.into()));
+        }
+        if again {
+            self.spawn(true);
         }
     }
 
     fn stop(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
         self.stdin.lock().unwrap().take(); // the engine ends when its input does
         if let Some(mut child) = self.child.lock().unwrap().take() {
             let _ = child.kill();
@@ -155,8 +205,9 @@ fn error_words(e: &str) -> String {
 
 /// Where the engine's messages go: darkstl.log beside the engine's cache (app/config.py's cache_dir). The last
 /// run's is kept as darkstl.previous.log, so a crash can still be reported after starting again (the engine
-/// keeps its own log with times in logs/, see app/logs.py).
-fn log_file() -> Stdio {
+/// keeps its own log with times in logs/, see app/logs.py). ``again``: the engine stopped unexpectedly and is
+/// started again, so what it printed is kept as darkstl.crash.log.
+fn log_file(again: bool) -> Stdio {
     let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let home = || env("USERPROFILE").or_else(|| env("HOME")).unwrap_or_default();
     let cache = if let Some(h) = env("DARKSTL_HOME") {
@@ -169,21 +220,22 @@ fn log_file() -> Stdio {
         env("XDG_CACHE_HOME").unwrap_or_else(|| home().join(".cache")).join("darkstl")
     };
     let _ = std::fs::create_dir_all(&cache);
-    let _ = std::fs::rename(cache.join("darkstl.log"), cache.join("darkstl.previous.log"));
+    let kept = if again { "darkstl.crash.log" } else { "darkstl.previous.log" };
+    let _ = std::fs::rename(cache.join("darkstl.log"), cache.join(kept));
     File::create(cache.join("darkstl.log")).map(Stdio::from).unwrap_or_else(|_| Stdio::null())
 }
 
 /// `darkstl engine`: engine/darkstl(.exe) beside the app, or DARKSTL_ENGINE (an executable) when
 /// set, for working on the app. Folders given to the app are added to its library; switches are
 /// left out (whatever starts the app may add its own: WebDriver does, for the web view).
-fn engine_command(app: &AppHandle) -> Command {
+fn engine_command(app: &AppHandle) -> (OsString, Vec<OsString>) {
     let program = std::env::var_os("DARKSTL_ENGINE").map(PathBuf::from).unwrap_or_else(|| {
         let dir = app.path().resource_dir().unwrap_or_default().join("engine");
         dir.join(if cfg!(windows) { "darkstl.exe" } else { "darkstl" })
     });
-    let mut command = Command::new(program);
-    command.arg("engine").args(std::env::args_os().skip(1).filter(|a| !a.to_string_lossy().starts_with('-')));
-    command
+    let mut args = vec![OsString::from("engine")];
+    args.extend(std::env::args_os().skip(1).filter(|a| !a.to_string_lossy().starts_with('-')));
+    (program.into_os_string(), args)
 }
 
 /// One of the engine's commands (src/darkstl/app/service.py), answered as JSON. The open dialogs
@@ -308,7 +360,8 @@ fn main() {
             tauri::async_runtime::spawn(async move { responder.respond(engine_protocol(engine, uri).await) });
         })
         .setup(|app| {
-            app.manage(Engine::start(engine_command(app.handle())));
+            let (program, args) = engine_command(app.handle());
+            app.manage(Engine::start(program, args));
             // the window (tauri.conf.json, "create": false), made here so that links leave it:
             // the web opens in the browser, a picture opened on its own gets a window of its own
             let cfg = app.config().app.windows.iter().find(|w| w.label == "main").cloned().ok_or("no main window")?;

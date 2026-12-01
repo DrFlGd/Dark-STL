@@ -98,11 +98,12 @@ def tail(lines: int = 200) -> list[str]:
 
 def files() -> list[Path]:
     """Every log file there is, newest first: the log, its older parts, the crash log, and the window's own
-    (``darkstl.log`` in the cache folder, what the engine printed)."""
+    (``darkstl.log`` in the cache folder, what the engine printed; ``darkstl.crash.log``: what it printed before it
+    stopped unexpectedly and the window started it again)."""
     where = folder()
     found = [where / FILE] + [where / f"{FILE}.{i}" for i in range(1, KEEP + 1)] + [where / CRASH]
     window = where.parent / "darkstl.log"
-    found += [window, where.parent / "darkstl.previous.log"]
+    found += [window, where.parent / "darkstl.previous.log", where.parent / "darkstl.crash.log"]
     return [p for p in found if p.is_file()]
 
 

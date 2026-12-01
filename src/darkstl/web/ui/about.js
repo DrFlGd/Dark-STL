@@ -4,6 +4,7 @@ import { html, useState, useEffect } from "../lib/html.js";
 import { api, info, toast, showError } from "./api.js";
 import { saveReport } from "./fixes.js";
 import { CommandBar } from "./layout.js";
+import { AboutUpdate } from "./update.js";
 
 const link = (href, text) => html`<a href=${href} target="_blank" rel="noopener noreferrer">${text}</a>`;
 
@@ -12,6 +13,10 @@ export function About() {
   const games = (i.games || []).filter((g) => g !== "Other models");
   return html`<${CommandBar} id="about-head" title="About Dark STL" count=${html`<span class="page-count" id="about-version">${i.version || ""}</span>`} />
   <div class="pages"><div class="library-settings about-page">
+    <section class="ls-section" id="about-version-section">
+      <h2>Version ${i.version || ""}</h2>
+      <${AboutUpdate} />
+    </section>
     <section class="ls-section">
       <h2>What it does</h2>
       <p>Dark STL lists the models in your games (FromSoftware's, Cyberpunk 2077, the RE Engine games, Borderlands, Returnal, Grand Theft Auto III, Vice City, San Andreas, IV and V, DOOM Eternal, DOOM: The Dark Ages, StarCraft II, Fallout 3, New Vegas, Fallout 4 and Skyrim) by game and kind, lets you file, tag and search them, shows them with their textures, cleans them up, and raises their detail for printing in two steps:</p>

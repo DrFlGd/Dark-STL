@@ -134,6 +134,13 @@ function Engine({ part }) {
         browse=${async (start) => { try { return (await api("pick_file", { title: "Find Model Painter", patterns: ["Model Painter (*.exe;*.app)", "All files (*.*)"], start })).path; } catch (e) { showError(e); return null; } }}
         onSave=${(p) => save({ model_painter: p }, p ? "Saved where Model Painter is." : "Cleared: Dark STL looks for Model Painter by itself.")} />
     </section>
+    <section class="ls-section" id="settings-updates">
+      <h2>Updates</h2>
+      <label class="check-row" title="Reads only GitHub's public list of Dark STL releases: nothing about you or your library is sent.">
+        <input type="checkbox" id="check-updates" checked=${s.check_updates !== false} disabled=${busy}
+          onChange=${(e) => save({ check_updates: e.target.checked }, e.target.checked ? "Dark STL looks for a newer version once a day." : "Dark STL won't look for newer versions (About › Check now still does).")} />
+        <span>Look for a newer Dark STL once a day<small class="muted">Home says when one is out, with a link to its release. Only GitHub's public list of releases is read.</small></span></label>
+    </section>
     <section class="ls-section" id="settings-previews">
       <h2>Previews</h2>
       <p class="muted">The pictures on the cards are drawn the first time each model comes into view, and kept in <span class="note-path">${s.previews}</span> until the model's folder is rescanned. To draw one model's again, use Redraw preview in its ⋯ menu; a game's, Redraw this game's previews in its menu.</p>

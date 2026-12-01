@@ -19,6 +19,7 @@ import { CollectionPage } from "./collection.js";
 import { QueuePage } from "./queue.js";
 import { Dialogs } from "./dialogs.js";
 import { ContextMenu, onWindowKey } from "./actions.js";
+import { saveReport } from "./fixes.js";
 
 function Main() {
   const route = useStore(ui, (s) => s.route);
@@ -47,6 +48,17 @@ export function mountShell(context) {
   const start = context.platform.info?.start_file; // a model file the app was started with (Open with Dark STL)
   if (start) openPath(start);
   reattachJobs();
+  sayRestarted();
+}
+
+/** After the engine stopped unexpectedly and the window started it again (platform-desktop.js reloads the page): say
+ *  so, with a problem report to send (it holds what the engine printed, darkstl.crash.log). */
+function sayRestarted() {
+  let when = null;
+  try { when = sessionStorage.getItem("darkstl.restarted"); sessionStorage.removeItem("darkstl.restarted"); } catch { /* nothing kept */ }
+  if (!when || Date.now() - Number(when) > 60000) return;
+  toast("Dark STL's engine stopped unexpectedly and was started again; what was open in it was closed. A problem report holds what it printed.",
+    { ms: 15000, error: true, action: { label: "Save a problem report…", run: () => saveReport("after the engine stopped unexpectedly") } });
 }
 
 /** Work started before the window was reloaded (a scan, an export, a collect) is shown again in the status bar, with

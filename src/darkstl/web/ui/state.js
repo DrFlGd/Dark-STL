@@ -52,7 +52,7 @@ let prefs = null;
 const KEY = "ds-ui";
 const KEPT = ["skin", "theme", "layout", "sort", "sorts", "recent", "lod", "cardSize", "open", "navCollapsed", "inspector", "inspectorTab",
   "inspectorWidth", "catPanel", "catPanelWidth", "catPanelModel", "tipsOpen", "enhance", "exportOpts", "exportPresets", "view", "cleanPlans", "configChoices",
-  "showBones"];
+  "showBones", "updateSeen"];
 /** Finish, Cut and the painted 3MF moved to Model Painter in 0.55.0: their folded explanations, and a painted 3MF
  *  chosen as the export format with its paint settings, are let go (their own settings aren't KEPT, so they go
  *  with the next save); a model page last left on Finish or Cut opens on Export, the way across to Model Painter. */
@@ -89,6 +89,12 @@ function savePrefs() {
   const s = ui.get();
   prefs?.set(KEY, Object.fromEntries(KEPT.map((k) => [k, s[k]])));
 }
+
+// The models of the list last shown (a game's kind, a search, a collection), in its order: the model page's
+// PageUp and PageDown open the one before or after. Not kept: a list of its own for each page shown.
+let browsed = [];
+export const noteBrowsed = (ids) => { if (ids.length) browsed = ids; };
+export const browsedIds = () => browsed;
 
 export function setPref(patch) {
   ui.set(patch);

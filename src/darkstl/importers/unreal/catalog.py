@@ -397,6 +397,7 @@ def new_profile(name: str, info: dict) -> dict:
         "engine": info.get("engine") or "unreal4",
         "recognise": {"files": files},
         "unreal": {"project": info.get("project") or "", "release": "auto", "aes_keys": []},
+        "made_by_dark_stl": True,  # removed again when the folder finds nothing, or is removed (see app/service.py)
         "notes": "Made by Dark STL when the game's folder was added. Models are sorted by the rules in "
                  "unreal-defaults.json; add a \"models\" section here to sort them your own way "
                  "(see docs/profiles.md).",

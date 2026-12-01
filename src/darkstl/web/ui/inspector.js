@@ -90,7 +90,8 @@ export function Inspector({ page, tabs, open: startOpen = true, want = null, lab
     addEventListener("pointermove", move); addEventListener("pointerup", stop); addEventListener("pointercancel", stop);
   };
   const pick = (t) => { setPicked(t.empty ? t.id : null); isOpen && tab?.id === t.id ? set({ open: false }) : set({ open: true, tab: t.id }); };
-  return html`<div class=${`inspector-side${isOpen ? " open" : ""}`} id="inspector" data-page=${page} data-tab=${isOpen ? tab?.id : null}>
+  // crowded (not narrow, where the stylesheet covers the page): opened over what the page shows, not beside it
+  return html`<div class=${`inspector-side${isOpen ? " open" : ""}${isOpen && crowded && !narrow ? " over" : ""}`} id="inspector" data-page=${page} data-tab=${isOpen ? tab?.id : null}>
     ${isOpen && tab ? html`<section class="inspector-pane" style=${{ width: `${width}px` }} aria-label=${tab.label} id=${`pane-${tab.id}`}>
       <header class="pane-head"><strong>${tab.label}</strong>
         <button type="button" class="ghost panel-fold" id="inspector-fold" title=${`Hide ${label.toLowerCase()} (])`} aria-label=${`Hide ${label.toLowerCase()} (])`} onClick=${toggle}>${Icon.chevronsRight(14)}</button></header>
@@ -140,7 +141,8 @@ export function Rail({ side, tabs, current, onPick, compact = false }) {
     items.push(html`<button type="button" key=${t.id} class="rail-tab" id=${`rail-${t.id}`} data-tab=${t.id} data-group=${t.group || null}
       aria-pressed=${current === t.id ? "true" : "false"} aria-label=${t.label}
       title=${current === t.id ? `Hide ${t.label}` : `Show ${t.label}`} onClick=${() => onPick(t)}>
-      ${Icon[t.icon] ? Icon[t.icon](17) : null}<span class="rail-name">${t.short || t.label}</span></button>`);
+      ${Icon[t.icon] ? Icon[t.icon](17) : null}<span class="rail-name">${t.short || t.label}</span>
+      ${t.badge ? html`<span class="rail-badge" title=${t.badge} aria-label=${t.badge}>!</span>` : null}</button>`);
   });
   return html`<nav class=${`rail rail-${side}${compact ? " rail-compact" : ""}`} aria-label=${side === "right" ? "Inspector" : "Panes"}>${items}</nav>`;
 }

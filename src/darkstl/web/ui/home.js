@@ -14,6 +14,7 @@ import { Thumb } from "./thumbs.js";
 import { GameBadge, CategoryIcon } from "./gameicons.js";
 import { gameMenu } from "./games.js";
 import { HomeProblems } from "./problems.js";
+import { UpdateNote } from "./update.js";
 import { collectionMenu, newCollection } from "./organise.js";
 import { openMenu } from "./actions.js";
 import { statsLine, statsTitle } from "./models.js";
@@ -136,6 +137,7 @@ export function Home() {
       more=${{ id: "home-more", items: [{ id: "open-file", label: "Open one model…", sub: "from a game or a file, without adding it", icon: "file", run: openFile }] }} />
     <div class="home">
       ${ov.error ? html`<p class="warn-note" role="alert">${ov.error}</p>` : null}
+      <${UpdateNote} />
       <${Recent} ids=${recent} />
       <div class="subcat-tiles game-tiles" id="game-tiles">${ov.games.map((g) => html`<${GameTile} key=${g.name} game=${g} total=${ov.total} />`)}
         ${ov.scanning ? html`<div class="subcat-tile game-tile scanning" aria-busy="true"><span class="subcat-pics"><span class="subcat-empty thumb-wait">${Icon.refresh(30)}</span></span>

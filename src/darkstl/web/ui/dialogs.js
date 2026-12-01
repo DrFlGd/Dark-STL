@@ -40,7 +40,7 @@ export function Dialog({ title, id, onSubmit, busy, error, submitLabel, danger =
         <div class="dialog-actions">
           ${onBackground ? html`<button type="button" class="ghost" id=${id ? `${id}-background` : null} title="Close this; the work goes on, shown at the bottom right"
             onClick=${onBackground}>Run in background</button>` : null}
-          <button type="button" class="ghost" id=${id ? `${id}-cancel` : null} onClick=${onCancel || close}>${cancelLabel}</button>
+          ${cancelLabel ? html`<button type="button" class="ghost" id=${id ? `${id}-cancel` : null} onClick=${onCancel || close}>${cancelLabel}</button>` : null}
           ${submitLabel ? html`<button type="submit" id=${id ? `${id}-ok` : null} class=${danger ? "primary danger" : "primary"} disabled=${busy}>${submitLabel}</button>` : null}
         </div>
       </div>
@@ -624,6 +624,13 @@ function ConfirmDialog({ title, text, button, run }) {
   return html`<${Dialog} title=${title} id="confirm-dialog" onSubmit=${submit} busy=${busy} error=${error} submitLabel=${button} danger=${true}><p>${text}</p><//>`;
 }
 
+/** A page's keys (the model page's ?): each key and what it does. */
+function KeysDialog({ keys, title = "Keys" }) {
+  return html`<${Dialog} title=${title} id="keys-dialog" onSubmit=${close} submitLabel="Done" cancelLabel=${null}>
+    <dl class="keys-list">${keys.map(([k, what]) => html`<div key=${k}><dt><kbd>${k}</kbd></dt><dd>${what}</dd></div>`)}</dl>
+  <//>`;
+}
+
 const ROLE_LABELS = { albedo: "Colour map", normal: "Normal map", height: "Height map" };
 
 /** The texture picker: find any texture of the game by its name, see it, and use it for one of a material's
@@ -891,6 +898,7 @@ export function Dialogs() {
   if (dialog.type === "folder-check") return html`<${FolderCheck} key=${dialog.path} path=${dialog.path} game=${dialog.game} />`;
   if (dialog.type === "open-file") return html`<${OpenFile} tab=${dialog.tab} />`;
   if (dialog.type === "confirm") return html`<${ConfirmDialog} ...${dialog} />`;
+  if (dialog.type === "keys") return html`<${KeysDialog} keys=${dialog.keys} title=${dialog.title} />`;
   if (dialog.type === "collect") return html`<${Collect} ...${dialog} />`;
   if (dialog.type === "model-files") return html`<${ModelFiles} key=${dialog.model.id} model=${dialog.model} variant=${dialog.variant} />`;
   if (dialog.type === "arrange") return html`<${Arrange} key=${dialog.model.id} model=${dialog.model} />`;
