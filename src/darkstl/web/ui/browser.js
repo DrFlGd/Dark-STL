@@ -5,12 +5,12 @@
 // place shown (the whole game from the game's page).
 import { html, useState, useEffect, useLayoutEffect, useRef } from "../lib/html.js";
 import { useStore } from "../lib/store.js";
-import { ui, setPref } from "./state.js";
+import { ui, setPref, noteBrowsed } from "./state.js";
 import { routeHash, placeOf, placeRoute, searchHash } from "./context.js";
 import { Icon } from "./icons.js";
 import { api, plural, loadOverview, showInFolder } from "./api.js";
 import { CommandBar, ViewSwitch, SortMenu, SearchNote } from "./layout.js";
-import { Inspector } from "./inspector.js";
+import { Inspector, useWidth } from "./inspector.js";
 import { usePageKeys } from "./actions.js";
 import { Thumb } from "./thumbs.js";
 import { GameBadge, CategoryIcon } from "./gameicons.js";
@@ -18,9 +18,10 @@ import { gameMenu, rescanFolder, collectItem, collectModelItem, unpackFolder, UN
 import { openModel, configText, Card, ListHead, ListRow, listColumns, sortOptions, usePageSort, statsTitle, useModelSelection, CardSize, cardStyle } from "./models.js";
 import { GameSetup } from "./checks.js";
 import { Related, SelectionSummary, markItems, queueAction } from "./organise.js";
-import { Problems } from "./problems.js";
+import { Problems, GameCheck } from "./problems.js";
 
 const PAGE = 300;
+const RESULTS_ROOM = 460; // px the results want beside the details pane (two cards a row at the usual size)
 const VIEWS = [["grid", "Grid", "grid"], ["list", "List", "list"]];
 
 /** What a model's card says under its name: where it is below the place shown, and its file. */
@@ -170,6 +171,11 @@ export function Browser({ route }) {
   const [result, setResult] = useState(null);
   const [limit, setLimit] = useState(PAGE);
   const seq = useRef(0);
+  // at 1280 px, with the menu and the kinds beside them, the results have no room for the details pane as well: it
+  // starts folded and opens over them (as the model page's panels do over its 3D view)
+  const box = useRef(null);
+  const room = useWidth(box);
+  const crowded = !!room && room - Math.max(260, Math.min(520, ui.get().inspectorWidth || 360)) - 64 < RESULTS_ROOM;
   useLayoutEffect(() => { setText(s.q); }, [s.q]);
   useEffect(() => { setLimit(PAGE); }, [route, s.q, sort.by, sort.desc, s.lod]);
   useEffect(() => {
@@ -185,6 +191,7 @@ export function Browser({ route }) {
     return () => clearTimeout(t);
   }, [text]);
   const items = tiles ? [] : result?.items || [];
+  useEffect(() => { noteBrowsed(items.map((i) => i.id)); }, [items.map((i) => i.id).join(",")]);
   const pick = useModelSelection(items);
   const selected = pick.picked;
   const picked = pick.pickedId;
@@ -233,7 +240,7 @@ export function Browser({ route }) {
       tools=${tiles ? null : html`${list ? null : html`<${CardSize} />`}<${ViewSwitch} id="layout-switch" views=${VIEWS} value=${s.layout === "list" ? "list" : "grid"} onChange=${(v) => setPref({ layout: v })} />
         <${SortMenu} id="sort" options=${sortOptions(false)} value=${sort.by} onChange=${(v) => setSort({ by: v, desc: false })} />`}
       more=${{ id: "browse-more", title: "This game: folders, rescan, low-detail copies", items: more }} />
-  <div class="browser">
+  <div class="browser" ref=${box}>
     <div class="browse-main">
       ${cat ? html`<${GroupChips} game=${game.name} cat=${cat} group=${place.group} />` : null}
       <div class="browse-scroll">
@@ -243,7 +250,8 @@ export function Browser({ route }) {
           onClear=${() => { setText(""); ui.set({ q: "" }); }} />
         ${tiles ? html`<div class="subcat-tiles" id="kind-tiles" aria-label="Kinds of model">${game.categories.map((c) => html`<${KindTile} key=${c.name} game=${game.name} cat=${c} lod=${s.lod} />`)}</div>
           ${!game.categories.length ? html`<div class="empty" id="no-results">No models were found in this game's ${game.folders.length === 1 ? "folder" : "folders"}.</div>` : null}
-          <${Problems} game=${game} />` : null}
+          <${Problems} game=${game} />
+          ${game.count ? html`<${GameCheck} game=${game} />` : null}` : null}
         ${result?.error ? html`<p class="warn-note" role="alert">${result.error}</p>` : null}
         ${!tiles && fresh && !items.length && !result.error ? html`<div class="empty" id="no-results">${s.q ? `Nothing in ${name} matches that search.` : "No models here."}</div>` : null}
         ${!tiles && list && items.length ? html`<${ListHead} cols=${cols} sort=${sort} onSort=${setSort} />` : null}
@@ -255,7 +263,7 @@ export function Browser({ route }) {
         ${!tiles && result && result.total > items.length ? html`<button type="button" class="ghost more-btn" id="show-more" onClick=${() => setLimit(limit + PAGE)}>Show more (${(result.total - items.length).toLocaleString()} left)</button>` : null}
       </div>
     </div>
-    <${Inspector} page="browse" open=${!matchMedia("(max-width: 1250px)").matches} tabs=${[
+    <${Inspector} page="browse" crowded=${crowded} open=${!matchMedia("(max-width: 1250px)").matches} tabs=${[
       { id: "details", label: "Details", icon: "info", body: pick.multi ? html`<${SelectionSummary} models=${pick.chosen} />` : selected ? html`<${ModelSummary} key=${selected.id} m=${selected} />`
         : html`<${PlaceSummary} game=${game} cat=${cat} group=${place.group} total=${tiles ? null : result?.total} />` },
     ]} />

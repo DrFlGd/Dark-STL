@@ -862,12 +862,17 @@ def test_the_model_page_reads_in_the_order_the_work_happens(browser, app, weapon
     page.click("#mp-back")
     page.wait_for_selector("#category-panel:not(.folded)")
     page.locator(".results [data-model]").first.click()
+    # at 1280 px the details pane starts folded beside the results, and opens over them
+    assert page.locator("#inspector.open").count() == 0
+    page.click("#rail-details")
+    page.wait_for_selector("#inspector.open.over #summary-open")
     page.click("#summary-open")
     page.wait_for_selector("#category-panel.folded")
     page.click("#category-panel-open")
     page.wait_for_selector("#category-panel:not(.folded)")
     page.click("#mp-back")
     page.locator(".results [data-model]").first.click()
+    page.click("#rail-details")
     page.click("#summary-open")
     page.wait_for_selector("#stage-canvas")
     page.wait_for_selector("#category-panel:not(.folded)")

@@ -6,7 +6,7 @@
 // textures, by how many triangles they have, collected or not, by the tags you gave them, starred.
 import { html, useState, useEffect, useLayoutEffect, useRef } from "../lib/html.js";
 import { useStore } from "../lib/store.js";
-import { ui, setPref } from "./state.js";
+import { ui, setPref, noteBrowsed } from "./state.js";
 import { searchHash } from "./context.js";
 import { Icon } from "./icons.js";
 import { api, plural } from "./api.js";
@@ -120,6 +120,7 @@ export function SearchPage() {
       .then((r) => { if (n === seq.current) setResult({ ...r, q }); }, (e) => { if (n === seq.current) setResult({ total: 0, items: [], q, error: String(e.message || e) }); });
   }, [s.q, s.lod, sort.by, sort.desc, list, limit, fKey, s.overview?.total, libRev]);
   const items = result?.items || [];
+  useEffect(() => { noteBrowsed(items.map((i) => i.id)); }, [items.map((i) => i.id).join(",")]);
   const pick = useModelSelection(items);
   const selected = pick.picked;
   const picked = pick.pickedId;

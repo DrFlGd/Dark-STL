@@ -11,8 +11,21 @@ export async function api(cmd, args = {}) {
   try {
     return await core.invoke("api", { cmd, args });
   } catch (e) {
-    throw engineError(String(e?.message || e));
+    const text = String(e?.message || e);
+    if (text.startsWith(RESTARTED)) restarted();
+    throw engineError(text);
   }
+}
+
+// The window starts the engine again when it stops unexpectedly (desktop/src/main.rs): what was open in it (models,
+// jobs) is gone, so the page is loaded again, and says so (shell.js reads the note).
+const RESTARTED = "Dark STL's engine stopped unexpectedly";
+let reloading = false;
+function restarted() {
+  if (reloading) return;
+  reloading = true;
+  try { sessionStorage.setItem("darkstl.restarted", String(Date.now())); } catch { /* said less */ }
+  setTimeout(() => location.reload(), 1500);
 }
 
 /** The engine's error as an Error: one sent whole (JSON: its words, kind, the fix offered, a ref) keeps those

@@ -237,3 +237,27 @@ def test_every_shipped_profile_is_packaged():
     shipped = list((pkg / "importers").glob("profiles/*.json")) + list((pkg / "importers").glob("*/profiles/*.json"))
     assert shipped and profiles.SHIPPED in {p.parent for p in shipped}
     assert [p.relative_to(pkg).as_posix() for p in shipped if p not in packaged] == []
+
+
+def test_a_profile_made_when_adding_a_folder_goes_when_it_finds_nothing_or_is_removed(home, tmp_path):
+    root = _unreal_game(tmp_path, "Moonfall", folder="Moonfall Deluxe")
+    s = Service(Config.load(), home / "cache")
+    wait(s, s.call("folder_add", {"path": str(root), "game": "Moon Fall"})["job"])
+    made = home / "profiles" / "moon-fall.json"
+    assert made.is_file()
+    s.call("folder_remove", {"path": str(root)})  # undone with the folder
+    assert not made.is_file() and library.detect_game(root) is None
+    # a folder that looks like an Unreal game but holds nothing it reads doesn't leave one behind
+    empty = _unreal_game(tmp_path / "e", "Dustfall")
+    for pak in (empty / "Dustfall" / "Content" / "Paks").iterdir():
+        pak.write_bytes(b"")
+    wait(s, s.call("folder_add", {"path": str(empty), "game": "Dust Fall"})["job"])
+    assert not (home / "profiles" / "dust-fall.json").is_file()
+    # one the user changed by hand (no longer marked as made by Dark STL) stays
+    wait(s, s.call("folder_add", {"path": str(root), "game": "Moon Fall"})["job"])
+    data = json.loads(made.read_text("utf-8"))
+    data.pop("made_by_dark_stl")
+    made.write_text(json.dumps(data), "utf-8")
+    profiles.forget()
+    s.call("folder_remove", {"path": str(root)})
+    assert made.is_file()

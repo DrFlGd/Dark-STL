@@ -111,11 +111,14 @@ async function loadTurn(id, gen) {
   return entry;
 }
 
-/** While the card holding `ref` is hovered (after a moment): its turntable's picture, or null. */
+const stillPictures = () => !!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+/** While the card holding `ref` is hovered (after a moment): its turntable's picture, or null. Not with the system's
+ *  Reduce motion on: the picture stays still. */
 function useTurn(ref, id, gen, on) {
   const [src, setSrc] = useState(null);
   useEffect(() => {
-    if (!on || !ref.current) return undefined;
+    if (!on || !ref.current || stillPictures()) return undefined;
     const host = ref.current.closest(".card, .insp-thumb") || ref.current;
     let timer = null, live = true, hovered = false;
     const enter = () => {

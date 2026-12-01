@@ -128,6 +128,7 @@ export function StatusBar() {
   const canStop = latest?.stoppable && !latest.stopping;
   return html`<div class="statusbar-inner">
     <span class="status-library" id="status-library">${ov ? (games ? `${plural(games, "game")} · ${plural(ov.total, "model")}` : "No game folders yet") : "Reading the library…"}</span>
+    <span class="visually-hidden" id="status-live" role="status" aria-live="polite">${latest ? latest.label : ""}</span>
     <span class="status-jobs">
       <${Activity} open=${act} setOpen=${(v) => { setAct(v); if (v) setOpen(false); }} />
       ${latest ? html`<button type="button" class="status-job" id="status-job" data-job=${latest.id}

@@ -9,7 +9,7 @@ import { useStore } from "../lib/store.js";
 import { ui } from "./state.js";
 import { routeHash, placeRoute } from "./context.js";
 import { Icon } from "./icons.js";
-import { api, info, plural, toast, pickFolder, showInFolder, showError } from "./api.js";
+import { api, info, plural, toast, pickFolder, showInFolder, showError, followJob } from "./api.js";
 import { Thumb } from "./thumbs.js";
 import { rescanFolder, removeFolder, unpackFolder, UNPACK_HINT, modelFilesItem, redrawPreviews } from "./games.js";
 
@@ -137,5 +137,67 @@ export function HomeProblems({ games }) {
         ${packed ? html`<p><button type="button" class="primary compact folder-unpack" onClick=${() => unpackFolder(packed.path, packed.packed.game)}>${Icon.inbox(14)} Unpack ${packed.packed.game}…</button></p>` : null}
       </div>`;
     })}
+  </section>`;
+}
+
+const ERROR_KINDS = { damaged: "damaged files", unsupported: "not read yet", needs_file: "needs a file", encrypted: "encrypted",
+  missing: "files gone", format: "couldn't be read", internal: "problems in Dark STL", app: "couldn't be opened", other: "other" };
+const secs = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${s < 10 ? s.toFixed(1) : Math.round(s)} s`);
+
+/** Check this game: open a sample of each kind (or every model) in a job, and show what happened as a table per
+ *  kind, with the models that failed and a report to save (the engine's gamecheck.py). */
+export function GameCheck({ game }) {
+  const [r, setR] = useState(null);
+  const [running, setRunning] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api("game_check_result", { game: game.name }).then((x) => { if (live) setR(x.result); }, () => {});
+    return () => { live = false; };
+  }, [game.name]);
+  const run = async (every) => {
+    setRunning(true);
+    try {
+      const start = await api("game_check", { game: game.name, every });
+      const label = `Checking ${game.name}${every ? " (every model)" : ""}`;
+      const done = await followJob(start.job, label);
+      setR(done);
+      ui.set((s) => ({ libRev: (s.libRev || 0) + 1 }));
+      toast(done.failed ? `Checked ${plural(done.done, "model")} of ${game.name}: ${done.failed.toLocaleString()} couldn't be opened.`
+        : `Checked ${plural(done.done, "model")} of ${game.name}: all opened.`, 6000);
+    } catch (e) { if (!e.stopped) showError(e); }
+    setRunning(false);
+  };
+  const save = async () => {
+    try {
+      const x = await api("game_check_report", { game: game.name });
+      toast(`Saved a report of the check: ${x.name}`, { ms: 8000, action: { label: "Show in folder", run: () => showInFolder(x.path) } });
+    } catch (e) { showError(e); }
+  };
+  const when = r ? new Date(r.when * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
+  return html`<section class="game-check" id="game-check" aria-label=${`Check ${game.name}`}>
+    <h2 class="problems-title">${Icon.check(16)} Check this game</h2>
+    <p class="muted problem-hint">Opens models of each kind one after another, reads their animations and times them, to find what doesn't open before you need it. What it finds joins the list above.</p>
+    <div class="insp-actions">
+      <button type="button" class="primary compact" id="game-check-sample" disabled=${running} onClick=${() => run(false)}
+        title="A few models of each kind: a minute or two">Check a sample</button>
+      <button type="button" class="ghost compact" id="game-check-all" disabled=${running} onClick=${() => run(true)}
+        title=${`All ${game.count.toLocaleString()} models: can take a long while; it can be stopped from the status bar and keeps what it found`}>Check every model</button>
+      ${r ? html`<button type="button" class="ghost compact" id="game-check-report" onClick=${save} title="A zip with the table, each model opened and the log, to send for a look. No game files.">Save as a report…</button>` : null}
+    </div>
+    ${r ? html`<div class="game-check-result" id="game-check-result">
+      <p class="small"><b>${r.every ? "Every model" : "A sample"}</b>, ${when}: ${r.done.toLocaleString()} of ${r.total.toLocaleString()} opened in ${secs(r.seconds)}${r.stopped ? " (stopped)" : ""}.
+        ${r.failed ? html` <b class="bad-text">${plural(r.failed, "model")} couldn't be opened</b>${Object.keys(r.summary.errors).length ? ` (${Object.entries(r.summary.errors).map(([k, n]) => `${n.toLocaleString()} ${ERROR_KINDS[k] || k}`).join(", ")})` : ""}.` : " All opened."}</p>
+      <table class="check-table" id="game-check-table">
+        <thead><tr><th scope="col">Kind</th><th scope="col">Opened</th><th scope="col">Failed</th><th scope="col" title="Their animations couldn't be read">Animations</th><th scope="col" title="Took 5 s or more">Slow</th><th scope="col">Average</th><th scope="col">Longest</th></tr></thead>
+        <tbody>${r.summary.kinds.map((k) => html`<tr key=${k.kind} data-kind=${k.kind}>
+          <th scope="row">${k.kind}</th><td>${k.checked.toLocaleString()}</td><td class=${k.failed ? "bad-text" : ""}>${k.failed.toLocaleString()}</td>
+          <td class=${k.anim_failed ? "bad-text" : ""}>${k.anim_failed.toLocaleString()}</td><td>${k.slow.toLocaleString()}</td><td>${secs(k.average)}</td><td>${secs(k.longest)}</td></tr>`)}</tbody>
+      </table>
+      ${r.failures.length ? html`<ul class="problem-list" id="game-check-failures">${r.failures.map((m) => html`<li key=${m.id} class="problem-row" data-model=${m.id}>
+        <a class="problem-model" href=${routeHash(`model:${m.id}`)} title=${`Open ${m.name}`}><${Thumb} id=${m.id} category=${m.kind} cls="thumb-sm" />
+          <span class="problem-text"><span>${m.name}</span><small class="muted">${m.error || m.anim_error}</small></span></a></li>`)}
+        ${r.more ? html`<li class="muted">and ${r.more.toLocaleString()} more (all are in the report)</li>` : null}</ul>` : null}
+      ${r.slowest.length ? html`<p class="muted small">Slowest: ${r.slowest.map((m) => `${m.name} (${secs(m.seconds)})`).join(", ")}.</p>` : null}
+    </div>` : null}
   </section>`;
 }

@@ -414,7 +414,7 @@ a.card-tag:hover { border-color: var(--graphite); color: var(--ink); }
 .thumb-turn { position: absolute; top: 0; bottom: 0; left: 50%; transform: translateX(-50%); height: 100%; aspect-ratio: 1; overflow: hidden; }
 .thumb .thumb-turn img { height: 100%; width: 800%; max-width: none; object-fit: fill; animation: thumb-turn 2.4s steps(8) infinite; }
 @keyframes thumb-turn { to { transform: translateX(-100%); } }
-@media (prefers-reduced-motion: reduce) { .thumb .thumb-turn img { animation-duration: 8s; } }
+@media (prefers-reduced-motion: reduce) { .thumb .thumb-turn img { animation: none; } }
 
 /* collections on Home */
 .home-collections { margin-bottom: 12px; }
@@ -442,6 +442,14 @@ a.card-tag:hover { border-color: var(--graphite); color: var(--ink); }
 .problems-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 16px; }
 .problems-title .muted { font-weight: 400; font-size: 13px; }
 .problems-unknown { margin: 0; font-size: 13px; }
+.game-check { margin: 0 0 18px; display: grid; gap: 8px; max-width: 980px; }
+.game-check .problem-hint, .game-check p { margin: 0; }
+.game-check-result { display: grid; gap: 8px; border: 1px solid var(--steel-2); border-radius: var(--radius-m); padding: 8px 10px; background: var(--white); }
+.check-table { border-collapse: collapse; font-size: 13px; width: 100%; font-variant-numeric: tabular-nums; }
+.check-table th, .check-table td { text-align: right; padding: 3px 8px; border-bottom: 1px solid var(--steel-2); }
+.check-table th:first-child { text-align: left; font-weight: 500; }
+.check-table thead th { font-weight: 600; color: var(--graphite); }
+.bad-text { color: var(--danger); }
 .problem-group { border: 1px solid var(--steel-2); border-radius: var(--radius-m); padding: 8px 10px; background: var(--white); display: grid; gap: 6px; }
 .problem-head { display: flex; align-items: center; gap: 8px; border: 0; background: none; padding: 2px 0; font: inherit; color: var(--ink); cursor: pointer; text-align: left; }
 .problem-head .nav-count { margin-left: 2px; }
@@ -559,3 +567,21 @@ a.card-tag:hover { border-color: var(--graphite); color: var(--ink); }
 .first-family-name { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--graphite, #666); font-weight: 700; }
 .first-family-games { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
 #add-folder-note { font-size: 13.5px; }
+.update-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 14px;
+  padding: 8px 12px; border: 1px solid var(--steel-2); border-left: 4px solid var(--focus); border-radius: var(--radius-s); background: var(--white); }
+.update-note p { margin: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#about-update { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.keys-list { display: grid; gap: 6px; margin: 0; }
+.keys-list > div { display: grid; grid-template-columns: 110px 1fr; gap: 10px; align-items: baseline; }
+.keys-list dt { margin: 0; }
+.keys-list dd { margin: 0; font-size: 13.5px; }
+.keys-list kbd { font: inherit; font-size: 12px; border: 1px solid var(--steel-2); border-bottom-width: 2px; border-radius: 4px; padding: 1px 6px; background: var(--panel); }
+.rail-tab { position: relative; }
+.rail-badge { position: absolute; top: 3px; right: 8px; min-width: 14px; height: 14px; border-radius: 7px; background: var(--danger); color: var(--white);
+  font-size: 10px; font-weight: 700; line-height: 14px; text-align: center; }
+.rail-compact .rail-badge { right: 2px; }
+.stage-notes { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 1px 8px; margin-right: 6px; }
+.info-note { padding: 8px 12px; border: 1px solid var(--steel-2); border-left: 4px solid var(--focus); border-radius: var(--radius-s); background: var(--white); font-size: 13px; }
+/* the details pane opened over the page's results (or 3D view) where there's no room for it beside them */
+.inspector-side.over .inspector-pane { position: absolute; right: 100%; top: 0; bottom: 0; z-index: 20; background: var(--white);
+  border-left: 1px solid var(--steel-2); box-shadow: -8px 0 24px rgba(0, 0, 0, .14); }

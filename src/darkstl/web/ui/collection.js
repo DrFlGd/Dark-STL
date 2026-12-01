@@ -3,7 +3,7 @@
 // with no search). Models whose game isn't in the library now aren't shown until it's back.
 import { html, useState, useEffect, useLayoutEffect, useRef } from "../lib/html.js";
 import { useStore } from "../lib/store.js";
-import { ui, setPref } from "./state.js";
+import { ui, setPref, noteBrowsed } from "./state.js";
 import { collectionOf } from "./context.js";
 import { Icon } from "./icons.js";
 import { api, plural, toast } from "./api.js";
@@ -40,6 +40,7 @@ export function CollectionPage({ route }) {
       .then((r) => { if (n === seq.current) setResult({ ...r, q }); }, (e) => { if (n === seq.current) setResult({ total: 0, items: [], q, error: String(e.message || e) }); });
   }, [route, q, by, sort.desc, limit, libRev, s.overview?.total]);
   const items = result?.items || [];
+  useEffect(() => { noteBrowsed(items.map((i) => i.id)); }, [items.map((i) => i.id).join(",")]);
   const extra = c ? [{ sep: true }, { id: "bulk-remove", label: `Take out of ${c.name}`, sub: "they stay in the library", icon: "close", run: () => removeFrom(c, pick.chosen) }]
     : starred ? [] : [];
   const pick = useModelSelection(items, extra);
