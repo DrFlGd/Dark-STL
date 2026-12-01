@@ -1108,7 +1108,7 @@ def test_cancel_stops_an_import_and_it_can_run_in_the_background(page, app, weap
     page.click("#collect-dialog-cancel")
     page.wait_for_selector("#collect-dialog", state="detached", timeout=30000)
     page.wait_for_selector("#toast :text('Import stopped')")
-    (job,) = [j for j in app.service.jobs._jobs.values() if j.label.startswith("Importing")]
+    (job,) = [j for j in app.service.jobs._jobs.values() if j.label.startswith("Collecting")]
     assert job.state == "stopped"
     written = list(root.rglob("package.json"))
     assert len(written) < 4
@@ -1120,7 +1120,7 @@ def test_cancel_stops_an_import_and_it_can_run_in_the_background(page, app, weap
     page.wait_for_selector("#collect-dialog", state="detached")
     page.wait_for_selector("#status-job")
     page.wait_for_selector("#toast :text('as packages')", timeout=60000)
-    jobs = [j for j in app.service.jobs._jobs.values() if j.label.startswith("Importing")]
+    jobs = [j for j in app.service.jobs._jobs.values() if j.label.startswith("Collecting")]
     assert jobs[-1].state == "done" and len(list(root.rglob("package.json"))) > len(written)
 
 
@@ -1628,11 +1628,13 @@ def test_choose_several_and_export_them_through_the_queue(page, app, weapon_dir,
 def test_first_run_offers_a_tile_for_each_game(page, app):
     page.wait_for_selector("#first-games")
     assert page.locator("#first-games [data-game]").count() >= 20
+    assert page.locator("#first-games .first-family").count() >= 5  # grouped: FromSoftware, Bethesda...
+    assert page.locator("#first-add-folder").bounding_box()["y"] < page.locator("#first-games").bounding_box()["y"]
     page.click('#first-games [data-game="Elden Ring"]')
-    page.wait_for_selector("#first-game-note")
-    assert "unpack" in page.inner_text("#first-game-note") and "Oodle" in page.inner_text("#first-game-note")
+    page.wait_for_selector('#add-folder-note[data-game="Elden Ring"]')
+    assert "unpack" in page.inner_text("#add-folder-note") and "Oodle" in page.inner_text("#add-folder-note")
+    assert page.input_value("#folder-game") == "Elden Ring"
+    page.keyboard.press("Escape")
     page.click('#first-games [data-game="Cyberpunk 2077"]')
-    page.wait_for_selector('#first-game-note[data-game="Cyberpunk 2077"]')
-    page.click("#first-add-game")
     page.wait_for_selector("#add-folder-dialog")
     assert page.input_value("#folder-game") == "Cyberpunk 2077"

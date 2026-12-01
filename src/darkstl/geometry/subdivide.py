@@ -324,7 +324,8 @@ def subdivide_to_vertex_count(mesh: TriMesh, target: int, progress: ProgressFn |
     while current.n_vertices < target:
         level /= math.sqrt(2.0)
         if progress:
-            frac = math.log(max(current.n_vertices, 2)) / math.log(max(target, 3))
+            # by the vertices made: each level's work is about the vertices it adds, so the bar and the words agree
+            frac = current.n_vertices / max(target, 1)
             progress(min(0.9, frac), f"Subdividing: {current.n_vertices:,} of {target:,} vertices")
         current, complete = _refine(current, level, smooth, budget=target)
         if not complete:

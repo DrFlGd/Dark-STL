@@ -10,8 +10,11 @@ import { ui } from "./state.js";
 import { routeHash, placeRoute } from "./context.js";
 import { Icon } from "./icons.js";
 import { api, binUrl, info, followJob, loadOverview, pickFolder, showInFolder, stopJob, toast, plural, bytesText, showError } from "./api.js";
-import { FixButton, noteFix, saveReport } from "./fixes.js";
+import { FixButton, noteFix } from "./fixes.js";
 import { CollectionAdd, CollectionName, TagDialog } from "./organise.js";
+import { FromGame } from "./opengame.js";
+import { GAME_NOTES } from "./home.js";
+import { Ladder, FolderCheck, saveFolderReport } from "./checks.js";
 
 export const close = () => ui.set({ dialog: null });
 
@@ -72,6 +75,8 @@ function AddFolder({ game: forGame, path: startPath = "", collected = false }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [progress, setProgress] = useState("");
+  const running = useRef(null); // the scan under way: its job, and whether it was sent to the background
+  useEffect(() => () => { if (running.current) running.current.background = true; }, []); // closed (Esc, ×): it goes on
   const [installs, setInstalls] = useState(null); // where the games are installed on this computer (null: still looking)
   const [suggested, setSuggested] = useState(""); // the path last filled in from a suggestion, so a new game replaces it
   useEffect(() => {
@@ -113,27 +118,44 @@ function AddFolder({ game: forGame, path: startPath = "", collected = false }) {
     try {
       const { job } = await api("folder_add", { path: check.path, game: several || split ? null : name, split: split || undefined,
         library: !!(useHere && (check.collection || several)) });
+      running.current = { job, background: false };
       loadOverview();
-      const r = await followJob(job, `Scanning ${check.path.split(/[\\/]/).filter(Boolean).pop()}`, (j) => setProgress(j.message || ""));
+      const folderName = check.path.split(/[\\/]/).filter(Boolean).pop();
+      const r = await followJob(job, `Scanning ${folderName}`, (j) => { if (!running.current?.background) setProgress(j.message || ""); });
       await loadOverview();
+      if (running.current?.background) { // the dialog was closed: say what was found
+        running.current = null;
+        if (r.packed) toast(`${r.game} is still packed: Unpack is in its folder's menu.`, { ms: 8000, action: { label: "Show", run: () => { location.hash = routeHash(placeRoute(r.game)); } } });
+        else if (!r.count) toast(`No models were found in ${folderName} for ${r.game}.`, { error: true, action: { label: "Check…", run: () => ui.set({ dialog: { type: "folder-check", path: r.path, game: r.game } }) } });
+        else toast(`Found ${plural(r.count, "model")} for ${r.games.length > 1 ? r.games.join(", ") : r.game}`, { ms: 6000, action: { label: "Show", run: () => { location.hash = routeHash(placeRoute(r.game)); } } });
+        return;
+      }
+      running.current = null;
       if (r.packed) { location.hash = routeHash(placeRoute(r.game)); ui.set({ dialog: { type: "unpack", path: r.path, game: r.packed.game, added: r.count } }); return; }
       if (!r.count) { setBusy(false); setProgress(""); setEmpty({ path: r.path, game: r.game, notes: r.notes || [] }); return; }
       location.hash = routeHash(placeRoute(r.game));
       close();
       toast(r.games.length > 1 ? `Found ${plural(r.count, "model")} for ${r.games.join(", ")}` : `Found ${plural(r.count, "model")} for ${r.game}`);
     } catch (e) {
+      const bg = running.current?.background;
+      running.current = null;
+      if (bg) { if (!e.stopped) showError(e, { about: "Adding a game folder" }); return; }
       setBusy(false);
-      setError(String(e.message || e));
+      setError(e.stopped ? null : String(e.message || e));
     }
   };
+  const toBackground = () => { if (running.current) running.current.background = true; close(); };
+  const stopScan = () => { if (running.current) stopJob(running.current.job); else close(); };
   if (empty) return html`<${EmptyFolder} ...${empty} again=${() => { setEmpty(null); setPath(""); }} />`;
   const dialogs = info().dialogs;
   const several = check?.collections?.length > 0;
   const ours = check?.collection || several;
   const where = check?.collection_root || "";
-  return html`<${Dialog} title=${collected ? "Add collected files" : "Add a game folder"} id="add-folder-dialog" onSubmit=${submit} busy=${busy} error=${error} submitLabel=${busy ? "Scanning…" : several ? `Add ${plural(check.collections.length, "game")}` : split ? `Add ${plural(check.below.length, "game")}` : "Add folder"}>
+  return html`<${Dialog} title=${collected ? "Add collected files" : "Add a game folder"} id="add-folder-dialog" onSubmit=${submit} busy=${busy} error=${error}
+      onBackground=${busy ? toBackground : null} onCancel=${busy ? stopScan : null} cancelLabel=${busy ? "Stop" : "Cancel"} submitLabel=${busy ? "Scanning…" : several ? `Add ${plural(check.collections.length, "game")}` : split ? `Add ${plural(check.below.length, "game")}` : "Add folder"}>
     ${collected ? html`<p class="muted">Choose the folder Dark STL collected models into (Settings, App library), or one game's folder inside it.
       The models are listed from there, so the games themselves don't need to be installed.</p>`
+    : forGame && GAME_NOTES[forGame] ? html`<p id="add-folder-note" data-game=${forGame}><b>${forGame}:</b> ${GAME_NOTES[forGame]}</p>`
     : html`<p class="muted">Choose the game's install folder, any folder of model files you extracted from it,
       or a folder of models Dark STL collected before. Dark STL lists what it finds by game and type; nothing in the folder is changed.
       When the game keeps its models in archives (Dark Souls, Dark Souls II and III, Sekiro, Elden Ring), Dark STL offers to unpack them next.</p>`}
@@ -206,8 +228,9 @@ function EmptyFolder({ path, game, notes, again }) {
     <p id="folder-empty-what"><span class="muted">Added as ${game}:</span> <span class="note-path">${path}</span></p>
     ${notes.length ? html`<ul class="ls-list" id="folder-empty-notes">${notes.map((n, i) => html`<li key=${i}><span class="warn-text">${n}</span>
       <${FixButton} fix=${noteFix(n)} after=${() => api("folder_rescan", { path }).then(loadOverview).catch(showError)} /></li>`)}</ul>` : null}
+    <details class="folder-empty-checks" open><summary>What Dark STL checked</summary><${Ladder} path=${path} /></details>
     <p class="muted">Choosing another folder takes this one off the list. Keep it if you'll add files to it later. A folder report says what's in it (names and sizes only) and what Dark STL saw, to send for a look.</p>
-    <div><button type="button" class="ghost compact" id="folder-empty-report" onClick=${() => saveReport(`No models found in ${path} for ${game}`, [path])}>Save a folder report…</button></div>
+    <div><button type="button" class="ghost compact" id="folder-empty-report" onClick=${() => saveFolderReport(path)}>Save a folder report…</button></div>
   <//>`;
 }
 
@@ -231,10 +254,12 @@ function ChangeGame({ path, game: current }) {
 }
 
 /** Open one model file without adding its folder to the library. */
-function OpenFile() {
+function OpenFile({ tab: startTab }) {
   const [path, setPath] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const [tab, setTab] = useState(startTab || "game");
+  const [chosen, setChosen] = useState(null);
   const dialogs = info().dialogs;
   const browse = async () => {
     try {
@@ -242,25 +267,38 @@ function OpenFile() {
       if (r.path) setPath(r.path);
     } catch (e) { setError(String(e.message || e)); }
   };
-  const submit = async () => {
-    const p = path.trim().replace(/^"|"$/g, "");
-    if (!p) { setError("Choose a file first."); return; }
+  const openModel = async (args) => {
     setBusy(true); setError(null);
     try {
-      const m = await api("model_open", { path: p });
+      const m = await api("model_open", args);
       close();
       location.hash = routeHash(`model:${m.id}`);
     } catch (e) { setBusy(false); setError(String(e.message || e)); }
   };
-  return html`<${Dialog} title="Open a model file" id="open-file-dialog" onSubmit=${submit} busy=${busy} error=${error} submitLabel=${busy ? "Opening…" : "Open"}>
-    <p class="muted">One model file, opened on its own page without adding its folder to the library. When it's inside a game's folder, it opens with that game's
+  const submit = async () => {
+    if (tab === "game") {
+      if (!chosen) { setError("Choose a model in the list first."); return; }
+      return openModel({ id: chosen.id });
+    }
+    const p = path.trim().replace(/^"|"$/g, "");
+    if (!p) { setError("Choose a file first."); return; }
+    return openModel({ path: p });
+  };
+  const tabBtn = (key, label) => html`<button type="button" role="tab" id=${`open-tab-${key}`} aria-pressed=${tab === key ? "true" : "false"} aria-selected=${tab === key}
+    onClick=${() => { setTab(key); setError(null); }}>${label}</button>`;
+  return html`<${Dialog} title="Open one model" id="open-file-dialog" onSubmit=${submit} busy=${busy} error=${error} submitLabel=${busy ? "Opening…" : "Open"}>
+    <div class="seg dialog-tabs" role="tablist">${tabBtn("game", "From a game")}${tabBtn("file", "A file")}</div>
+    ${tab === "game" ? html`<p class="muted">One model from a game, opened with the game behind it (its names, textures, related models and animations), without adding the game
+        to the library. Keep it or add the game from the model's page.</p>
+      <${FromGame} onChosen=${(m, go) => { setChosen(m); if (go && m) openModel({ id: m.id }); }} />`
+    : html`<p class="muted">One model file, opened on its own page without adding its folder to the library. When it's inside a game's folder, it opens with that game's
       names and textures (inside a folder already in the library, as that library model). You can also drop a file on the window, or open one with Ctrl+O.</p>
     <details class="open-formats"><summary class="muted">Which files</summary><p class="muted">${(info().open_patterns || []).filter((p) => !p.startsWith("All files")).join(" · ")}</p></details>
     <div class="field-block"><label class="field-label" for="file-path">File</label>
       <div class="field-row"><input type="text" id="file-path" placeholder=${dialogs ? "Choose with Browse…, or paste a path" : "Paste the file's path"}
         value=${path} onInput=${(e) => setPath(e.target.value)} disabled=${busy} />
         ${dialogs ? html`<button type="button" class="ghost" id="file-browse" onClick=${browse} disabled=${busy}>${Icon.folder(14)} Browse…</button>` : null}</div>
-    </div>
+    </div>`}
   <//>`;
 }
 
@@ -321,7 +359,7 @@ function Collect({ game, category, group, model }) {
     try {
       const { job } = await api("collect_run", args);
       running.current = job;
-      const r = await followJob(job, `${packages ? "Importing" : "Collecting"} from ${plan.game}`, (j) => setProgress(j.message || ""));
+      const r = await followJob(job, `Collecting from ${plan.game}`, (j) => setProgress(j.message || ""));
       await loadOverview();
       if (shown.current) close(); // (run in the background: the dialog is gone already, and another may be open)
       const failed = r.failures ? ` · ${plural(r.failures, "model")} couldn't be read` : "";
@@ -350,9 +388,10 @@ function Collect({ game, category, group, model }) {
   const check = (key, label, sub) => html`<label class="check-row">
     <input type="checkbox" data-collect=${key} checked=${!!opts[key]} disabled=${busy} onChange=${(e) => setOpts({ ...opts, [key]: e.target.checked })} />
     <span>${label}${sub ? html`<small class="muted">${sub}</small>` : null}</span></label>`;
-  const submitLabel = busy ? (packages ? "Importing…" : "Copying…")
-    : packages ? (plan && !plan.to_write && !plan.configurable && !plan.textures?.to_store ? "Already imported" : "Import")
-    : plan && !plan.to_copy && plan.files ? "Already collected" : "Copy";
+  const n = plan?.models ?? plan?.count;
+  const submitLabel = busy ? "Collecting…"
+    : (packages ? plan && !plan.to_write && !plan.configurable && !plan.textures?.to_store : plan && !plan.to_copy && plan.files) ? "Already collected"
+    : n ? `Collect ${plural(n, "model")}` : "Collect";
   return html`<${Dialog} title="Collect into the app" id="collect-dialog" onSubmit=${submit} busy=${busy || !plan} error=${error}
       submitLabel=${submitLabel} onCancel=${busy ? stop : null} onBackground=${busy ? close : null}>
     <p class="muted">${packages
@@ -399,7 +438,7 @@ function Collect({ game, category, group, model }) {
         <p class="muted" id="collect-plan-kinds">${kinds.join(" · ")}</p>
         <p class="muted">Into <span class="note-path" id="collect-folder">${plan.folder}</span> · <a href=${routeHash("settings:library")} id="collect-change-folder" onClick=${close}>change where</a></p>`}
     </div>
-    ${busy ? html`<p class="muted" id="collect-progress">${progress || (packages ? "Importing…" : "Copying…")}</p>` : null}
+    ${busy ? html`<p class="muted" id="collect-progress">${progress || "Collecting…"}</p>` : null}
   <//>`;
 }
 
@@ -849,7 +888,8 @@ export function Dialogs() {
   if (!dialog) return null;
   if (dialog.type === "add-folder") return html`<${AddFolder} game=${dialog.game} path=${dialog.path} collected=${!!dialog.collected} />`;
   if (dialog.type === "change-game") return html`<${ChangeGame} key=${dialog.path} path=${dialog.path} game=${dialog.game} />`;
-  if (dialog.type === "open-file") return html`<${OpenFile} />`;
+  if (dialog.type === "folder-check") return html`<${FolderCheck} key=${dialog.path} path=${dialog.path} game=${dialog.game} />`;
+  if (dialog.type === "open-file") return html`<${OpenFile} tab=${dialog.tab} />`;
   if (dialog.type === "confirm") return html`<${ConfirmDialog} ...${dialog} />`;
   if (dialog.type === "collect") return html`<${Collect} ...${dialog} />`;
   if (dialog.type === "model-files") return html`<${ModelFiles} key=${dialog.model.id} model=${dialog.model} variant=${dialog.variant} />`;

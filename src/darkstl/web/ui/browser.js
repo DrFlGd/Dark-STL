@@ -16,7 +16,8 @@ import { Thumb } from "./thumbs.js";
 import { GameBadge, CategoryIcon } from "./gameicons.js";
 import { gameMenu, rescanFolder, collectItem, collectModelItem, unpackFolder, UNPACK_HINT, arrangeModel } from "./games.js";
 import { openModel, configText, Card, ListHead, ListRow, listColumns, sortOptions, usePageSort, statsTitle, useModelSelection, CardSize, cardStyle } from "./models.js";
-import { Related, SelectionSummary, markItems } from "./organise.js";
+import { GameSetup } from "./checks.js";
+import { Related, SelectionSummary, markItems, queueAction } from "./organise.js";
 import { Problems } from "./problems.js";
 
 const PAGE = 300;
@@ -91,6 +92,7 @@ function GameFolders({ game }) {
       <div class="insp-actions">
         <button type="button" class="ghost" disabled=${f.missing} onClick=${() => showInFolder(f.path)}>${Icon.folder(14)} Show</button>
         <button type="button" class="ghost" disabled=${f.missing} onClick=${() => rescanFolder(f.path)}>${Icon.refresh(14)} Rescan</button>
+        <button type="button" class="ghost folder-check" title="What Dark STL checks in this folder, and a folder report to send for a look" onClick=${() => ui.set({ dialog: { type: "folder-check", path: f.path, game: game.name } })}>Check…</button>
         ${f.packed ? html`<button type="button" class="primary compact folder-unpack" disabled=${f.missing} title=${UNPACK_HINT} onClick=${() => unpackFolder(f.path, f.packed.game)}>${Icon.inbox(14)} Unpack…</button>` : null}
       </div></div>`)}
     <button type="button" class="ghost" id="game-add-folder" onClick=${() => ui.set({ dialog: { type: "add-folder", game: game.name } })}>${Icon.plus(14)} Add another folder…</button>
@@ -112,6 +114,7 @@ function PlaceSummary({ game, cat, group, total }) {
       <a href=${routeHash(placeRoute(game.name, c.name))}>${c.name}</a><span class="muted">${c.count.toLocaleString()}</span></li>`)}</ul></section>` : null}
     ${cat && !group && groups.length > 1 ? html`<section class="insp-section"><h3>Groups</h3><ul class="ls-list">${groups.map((g) => html`<li key=${g.name}>
       <a href=${routeHash(placeRoute(game.name, cat.name, g.name))}>${g.name}</a><span class="muted">${g.count.toLocaleString()}</span></li>`)}</ul></section>` : null}
+    ${!cat ? html`<${GameSetup} game=${game.name} />` : null}
     <${GameFolders} game=${game} />
   </div>`;
 }
@@ -126,6 +129,8 @@ export function ModelSummary({ m }) {
     <div class="insp-actions">
       <button type="button" class="primary compact" id="summary-open" onClick=${() => openModel(m)}>${Icon.eye(15)} Open</button>
       <button type="button" class="ghost" id="summary-show" onClick=${() => showInFolder(m.file)}>${Icon.folder(14)} Show in folder</button>
+      <button type="button" class="ghost" id="summary-export-stl" title="Export it as STL, in millimetres, into the folder you last exported to (through the queue)"
+        onClick=${() => queueAction("export_stl", [m])}>${Icon.download(14)} Export STL</button>
       <button type="button" class="ghost" id="summary-collect" disabled=${!!collect.disabled} title=${collect.disabled || "Copy this model's files into Dark STL's own folder"} onClick=${collect.run}>${Icon.inbox(14)} Collect…</button>
       ${m.configurable ? null : html`<button type="button" class="ghost" id="summary-arrange" title="Give it its in-game name, or file it in a folder of your own" onClick=${() => arrangeModel(m)}>${Icon.edit(14)} Rename or move…</button>`}
       ${marks.map((it) => html`<button type="button" key=${it.id} class="ghost" id=${`summary-${it.id}`} title=${it.sub || it.label} onClick=${it.run}>${Icon[it.icon](14, it.filled)} ${it.label}</button>`)}

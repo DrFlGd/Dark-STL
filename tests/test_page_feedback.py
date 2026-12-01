@@ -76,6 +76,8 @@ def test_a_folder_with_no_models_keeps_the_dialog_open(page, app, tmp_path):
     shot(page, "folder-empty")
     assert "Elden Ring" in page.inner_text("#folder-empty-what")
     assert "No Elden Ring models were found" in page.inner_text("#folder-empty-notes")
+    page.wait_for_selector("#folder-checks li")
+    assert page.locator('#folder-checks li[data-ok="false"]').count() >= 2  # not recognised, no models
     page.click("#folder-empty-dialog-ok")  # choose another folder: this one is taken off
     page.wait_for_selector("#add-folder-dialog")
     games = page.evaluate("async () => (await window.__darkstl.platform.api('overview')).games.length")

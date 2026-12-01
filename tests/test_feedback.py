@@ -201,3 +201,57 @@ def test_models_that_cant_be_read_can_be_found(home, weapon_dir):  # noqa: F811
 
 def test_report_folder_listing_of_a_missing_folder(tmp_path):
     assert "not there" in report.folder_listing(tmp_path / "gone")
+
+
+def test_a_folders_checks_say_why_it_found_nothing(home, tmp_path):  # noqa: F811
+    s = make_service(home)
+    junk = tmp_path / "Random stuff"
+    junk.mkdir()
+    (junk / "readme.txt").write_text("hi")
+    wait(s, s.call("folder_add", {"path": str(junk), "game": "Elden Ring"})["job"])
+    d = s.call("folder_diagnose", {"path": str(junk)})
+    by = {x["label"]: x for x in d["steps"]}
+    assert by["The folder is there"]["ok"] is True
+    assert by["Recognised as Elden Ring"]["ok"] is False and "eldenring.exe" in by["Recognised as Elden Ring"]["detail"]
+    assert by["Models found"]["ok"] is False
+    assert by["The game's archives"]["ok"] is False and "Data0.bhd" in by["The game's archives"]["detail"]
+    assert any(x["label"] == "Oodle library" and x["fix"]["action"] == "oodle" for x in d["steps"])
+
+
+def test_a_packed_game_folder_says_its_models_are_in_its_archives(home, weapon_dir, tmp_path):  # noqa: F811
+    s = make_service(home)
+    wait(s, s.call("folder_add", {"path": str(weapon_dir)})["job"])
+    (weapon_dir / "Data1.bhd").write_bytes(b"BHD5")
+    (weapon_dir / "Data1.bdt").write_bytes(b"BDF4")
+    steps = s.call("folder_diagnose", {"path": str(weapon_dir)})["steps"]
+    labels = [x["label"] for x in steps]
+    assert "Packed archives" in labels and "Models found" in labels
+    assert next(x for x in steps if x["label"] == "The game's archives")["ok"] is True
+    s.config.export_dir = str(tmp_path / "out")
+    r = s.call("folder_report", {"path": str(weapon_dir)})
+    with zipfile.ZipFile(r["path"]) as z:
+        names = z.namelist()
+        assert {"checks.txt", "archives.txt", "scan log.txt", "diagnostics.txt"} <= set(names)
+        assert "Data1.bhd" in z.read("archives.txt").decode() and "42 48 44 35" in z.read("archives.txt").decode()
+        assert "Packed archives" in z.read("checks.txt").decode()
+    assert r["name"].startswith("Dark STL folder report")
+
+
+def test_the_game_setup_card_lists_what_a_game_needs(home, tmp_path, monkeypatch):  # noqa: F811
+    from darkstl import checks
+    from darkstl.importers.fromsoft.formats import oodle
+
+    monkeypatch.setattr(oodle, "located", lambda: None)
+    s = make_service(home)
+    er = tmp_path / "ELDEN RING" / "Game"
+    er.mkdir(parents=True)
+    (er / "eldenring.exe").write_bytes(b"")
+    wait(s, s.call("folder_add", {"path": str(er), "game": "Elden Ring"})["job"])
+    rows = {r["label"]: r for r in s.call("game_setup", {"game": "Elden Ring"})["rows"]}
+    assert rows["Oodle library"]["ok"] is None and rows["Oodle library"]["fix"]["action"] == "oodle"
+    assert "File lists" in rows and "AES key" not in rows
+    (er / "oo2core_6_win64.dll").write_bytes(b"")
+    rows = {r["label"]: r for r in s.call("game_setup", {"game": "Elden Ring"})["rows"]}
+    assert rows["Oodle library"]["ok"] is True
+    assert [r["label"] for r in checks.game_setup("Borderlands 3", [])][:2] == ["AES key", "Type mappings (.usmap)"]
+    assert checks.game_setup("Dark Souls Remastered", []) == []

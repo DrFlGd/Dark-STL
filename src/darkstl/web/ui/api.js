@@ -23,10 +23,19 @@ export async function loadOverview() {
   }
 }
 
+/** About how long is left, in words: "about 40 s left", "about 3 min left", "about 1 h 20 min left". */
+export function etaText(seconds) {
+  if (seconds == null || !isFinite(seconds)) return "";
+  if (seconds < 50) return `about ${Math.max(5, Math.round(seconds / 5) * 5)} s left`;
+  const min = Math.round(seconds / 60);
+  if (min < 60) return `about ${min} min left`;
+  return `about ${Math.floor(min / 60)} h ${min % 60} min left`;
+}
+
 /** Follow a job in the status bar until it ends. Resolves with its result; rejects with its error
  *  (one with `stopped` set when the user stopped it: see stopJob). */
-export function followJob(id, label, onProgress) {
-  const started = Date.now();
+export function followJob(id, label, onProgress, since = null) {
+  const started = since || Date.now();
   ui.set((s) => ({ jobs: [...s.jobs, { id, label, started, progress: 0, message: "", stoppable: false, stopping: false }] }));
   const done = (job) => {
     ui.set((s) => ({ jobs: s.jobs.filter((j) => j.id !== id) }));
@@ -38,7 +47,7 @@ export function followJob(id, label, onProgress) {
     const poll = async () => {
       let job;
       try { job = await api("job", { id }); } catch (e) { done(); reject(e); return; }
-      ui.set((s) => ({ jobs: s.jobs.map((j) => (j.id === id ? { ...j, progress: job.progress, message: job.message, stoppable: job.stoppable, stopping: job.stopping } : j)) }));
+      ui.set((s) => ({ jobs: s.jobs.map((j) => (j.id === id ? { ...j, progress: job.progress, message: job.message, stoppable: job.stoppable, stopping: job.stopping, eta: job.eta } : j)) }));
       onProgress?.(job);
       if (job.state === "running") { setTimeout(poll, 250); return; }
       done(job);

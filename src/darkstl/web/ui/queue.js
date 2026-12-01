@@ -1,4 +1,4 @@
-// The Queue (queue): the bulk actions asked for (Collect into the app, Export as GLB, Export packages, Enhance with
+// The Queue (queue): the bulk actions asked for (Collect into the app, Export STL or GLB or a preset, Collect as model packages, Enhance with
 // the current settings), run one after another; the one running shows its progress, and each has a Stop (one
 // waiting is taken off the queue). What each did is kept for the last 30, with the models that couldn't be done
 // and why.
@@ -18,7 +18,7 @@ function outcome(it) {
   if (it.state === "stopped") return it.error || "Stopped: what was done is kept.";
   if (it.state !== "done" || !r) return it.message || "";
   const n = r.done ?? r.count ?? it.count;
-  const what = { export_glb: "exported", enhance: "enhanced and saved as variations", collect: "collected", packages: "written as packages" }[it.action];
+  const what = it.action.startsWith("export") ? "exported" : { enhance: "enhanced and saved as variations", collect: "collected", packages: "written as packages" }[it.action];
   return `${plural(n, "model")} ${what}${r.failed?.length ? `; ${r.failed.length} couldn't be` : ""}`;
 }
 
@@ -62,7 +62,7 @@ export function QueuePage() {
       primary=${finished ? html`<button type="button" class="ghost" id="queue-clear" title="Take the finished ones off the list" onClick=${clear}>Clear finished</button>` : null} />
     <div class="pages"><div class="queue-page">
       <p class="muted">What you asked to be done to several models at once runs here, one job after another, while you go on working. Choose models in a game,
-        a search or a collection (Ctrl+click, Shift+click or Ctrl+A), then right-click them: <i>Collect into the app</i>, <i>Export as GLB</i>, <i>Export packages</i> or <i>Enhance with the current settings</i>.</p>
+        a search or a collection (Ctrl+click, Shift+click or Ctrl+A), then right-click them: <i>Collect into the app</i>, <i>Export STL</i>, <i>Export as GLB</i>, <i>Collect as model packages</i> or <i>Enhance with the current settings</i>.</p>
       ${items.length ? html`<ul class="queue-list" id="queue-list">${items.map((it) => html`<${Item} key=${it.id} it=${it} />`)}</ul>`
         : html`<div class="empty" id="queue-empty">${q ? "Nothing queued." : "…"}</div>`}
     </div></div>`;

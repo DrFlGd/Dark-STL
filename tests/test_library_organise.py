@@ -384,3 +384,30 @@ def test_bulk_collect_and_packages_go_a_game_at_a_time(service, tmp_path):
     assert stems["wp_a_0300"]["importer"] == "package" and stems["hd_m_1000"]["importer"] == "package"
     with pytest.raises(AppError):
         service.call("queue_add", {"action": "melt", "ids": [ids["c1100"]]})
+
+
+def test_queued_stl_exports_original_enhanced_and_a_preset(service, tmp_path):
+    ids = _ids(service)
+    out = tmp_path / "stl"
+    service.call("queue_add", {"action": "export_stl", "ids": [ids["wp_a_0300"]], "folder": str(out)})
+    service.call("queue_add", {"action": "export_stl_enhanced", "ids": [ids["wp_a_0300"]], "folder": str(out)})
+    service.call("queue_add", {"action": "export", "ids": [ids["wp_a_0300"]], "folder": str(out / "obj"),
+                               "format": ".obj", "units": "cm", "preset": "Mini OBJ"})
+    q = _queue_done(service)
+    assert [i["state"] for i in q["items"]] == ["done"] * 3, q["items"]
+    assert [i["label"] for i in q["items"]] == ["Exporting 1 model as STL", "Exporting 1 model as STL, enhanced",
+                                                "Exporting 1 model as Mini OBJ"]
+    names = sorted(p.name for p in out.iterdir() if p.is_file())
+    assert len(names) == 2 and any(n.endswith("_enhanced.stl") for n in names)
+    assert any(p.suffix == ".obj" for p in (out / "obj").iterdir())
+    with pytest.raises(AppError):
+        service.call("queue_add", {"action": "export", "ids": [ids["wp_a_0300"]], "format": ".xyz"})
+
+
+def test_queued_exports_go_to_the_folder_the_export_tab_used(service, tmp_path):
+    ids = _ids(service)
+    service.config.prefs = {"exportOpts": {"folder": str(tmp_path / "last")}}
+    service.call("queue_add", {"action": "export_stl", "ids": [ids["wp_a_0300"]]})
+    q = _queue_done(service)
+    assert q["items"][0]["result"]["folder"] == str(tmp_path / "last")
+    assert any((tmp_path / "last").glob("*.stl"))

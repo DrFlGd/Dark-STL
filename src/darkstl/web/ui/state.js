@@ -37,6 +37,7 @@ export const ui = createStore({
   tipsOpen: null,          // per model page tab: its explanation open (true) or folded (false); unset: open until its job has run
   enhance: null,           // the Mesh, Textures and Displace tabs' settings, kept between models
   exportOpts: null,        // the Export tab's settings
+  exportPresets: null,     // [{ name, format, units, textures, which }]: the Export tab's presets, offered by the library's Export menus too
   texturePreview: null,    // { sid, key }: the Textures tab's chosen texture draped over the parts that use it
   view: null,              // the 3D view's shading and edges
   cleanPlans: null,        // per model id: its Clean tab steps [{ op, ... }] (the last 20 models)
@@ -50,7 +51,7 @@ export const ui = createStore({
 let prefs = null;
 const KEY = "ds-ui";
 const KEPT = ["skin", "theme", "layout", "sort", "sorts", "recent", "lod", "cardSize", "open", "navCollapsed", "inspector", "inspectorTab",
-  "inspectorWidth", "catPanel", "catPanelWidth", "catPanelModel", "tipsOpen", "enhance", "exportOpts", "view", "cleanPlans", "configChoices",
+  "inspectorWidth", "catPanel", "catPanelWidth", "catPanelModel", "tipsOpen", "enhance", "exportOpts", "exportPresets", "view", "cleanPlans", "configChoices",
   "showBones"];
 /** Finish, Cut and the painted 3MF moved to Model Painter in 0.55.0: their folded explanations, and a painted 3MF
  *  chosen as the export format with its paint settings, are let go (their own settings aren't KEPT, so they go

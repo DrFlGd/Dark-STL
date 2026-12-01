@@ -1397,6 +1397,7 @@ Each release's notes are in [releases/](releases/).
 | 0.57 | Fallout 3, New Vegas, Fallout 4 and Skyrim, straight from the installed games (Phase 10) |
 | 0.58 | Installed games found and suggested when adding a game folder |
 | 0.59 | Errors that say what to do and offer the fix, Activity, the log and problem reports, folders of several games or the wrong game, a page for a model that won't open, single model files opened on their own (Phase 11) |
+| 0.60 | One model opened from a game without adding it (packed FromSoftware games unpack only that model), Export STL from the library and queue with export presets, each folder's checks and folder report, the Game setup card, time left on jobs (Phase 11) |
 
 ### Where things stand (2026-11-09)
 
@@ -1597,11 +1598,16 @@ one model of a game; the review proposed three waves and he asked for them to be
       crash log, About > Diagnostics and problem reports, folders of several games split into each,
       the wrong game said, a folder with no models kept in the dialog, single model files opened on
       their own (Ctrl+O, drag and drop, start-up argument) and remembered with their game
-- [ ] 0.60.0: Open from a game (one model unpacked without scanning the game), Export STL from the
-      card menu, details and queue with presets, each importer's diagnose ladder and folder report,
-      the game setup card, honest progress, jobs reattached after a reload, Add folder in the background
+- [x] 0.60.0: Open one model › From a game (a game's list read into a library of its own, kept, so
+      adding the game afterwards is instant; packed FromSoftware games list their archives and unpack only
+      the model opened, with its own files), Export STL from the card menu, details and queue (original or
+      enhanced) with export presets, each folder's checks (`checks.diagnose`, `Importer.diagnose`) and
+      folder report, the Game setup card (`checks.game_setup`), time left on jobs and subdividing progress
+      by vertices made, jobs reattached after a reload, Add folder in the background or stopped, the first
+      run's actions first and games by family, Enhance and Collect as the only words for those steps
 - [ ] 0.61.0: Check this game, the engine restarted after a crash, model page keys, update check,
-      fast find, accessibility, reduced motion and number formatting
+      fast find, accessibility, reduced motion and number formatting, the library at 1280 px (the details
+      pane over the results)
 
 ### Phase 10: Bethesda games
 

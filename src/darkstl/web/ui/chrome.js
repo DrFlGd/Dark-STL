@@ -4,7 +4,7 @@ import { html, useEffect, useState } from "../lib/html.js";
 import { useStore } from "../lib/store.js";
 import { ui, setPref, cycleTheme, resolvedTheme, nextTheme, THEMES } from "./state.js";
 import { Icon } from "./icons.js";
-import { plural, stopJob, toast, errorDetails } from "./api.js";
+import { plural, stopJob, toast, errorDetails, etaText } from "./api.js";
 import { FixButton, saveReport } from "./fixes.js";
 
 const themeName = (t) => (t === "system" ? "System" : THEMES.find(([v]) => v === t)?.[1].replace(/ \(.*\)$/, "") || t);
@@ -80,7 +80,7 @@ function Elapsed({ since }) {
 /** A job's line: what it is, how far along, for how long. */
 function jobText(j) {
   if (j.stopping) return html`Stopping ${j.label.charAt(0).toLowerCase() + j.label.slice(1)}…`;
-  return html`${j.label}${j.progress > 0 && j.progress < 1 ? ` ${Math.round(j.progress * 100)}%` : "…"} <${Elapsed} since=${j.started} />`;
+  return html`${j.label}${j.progress > 0 && j.progress < 1 ? ` ${Math.round(j.progress * 100)}%` : "…"} ${j.eta != null ? html`<span class="status-eta">· ${etaText(j.eta)}</span>` : html`<${Elapsed} since=${j.started} />`}`;
 }
 
 /** Stop a job; one that has run a while (30 s) asks first, as what it made so far is lost. */
@@ -139,7 +139,7 @@ export function StatusBar() {
         : ov?.scanning ? html`<span class="status-idle"><span class="dot busy"></span>Reading game folders…</span>`
         : html`<span class="status-idle"><span class="dot"></span>Ready</span>`}
       ${open && s.jobs.length ? html`<div class="jobs-panel" role="dialog" aria-label="Background work">
-        ${s.jobs.map((j) => html`<div class="job" key=${j.id} data-job=${j.id}><span>${j.stopping ? `Stopping ${j.label}…` : j.label}${j.message ? html`<br /><small class="muted">${j.message}</small>` : null}</span><span class="muted"><${Elapsed} since=${j.started} /></span>
+        ${s.jobs.map((j) => html`<div class="job" key=${j.id} data-job=${j.id}><span>${j.stopping ? `Stopping ${j.label}…` : j.label}${j.message ? html`<br /><small class="muted">${j.message}</small>` : null}</span><span class="muted"><${Elapsed} since=${j.started} />${j.eta != null ? ` · ${etaText(j.eta)}` : ""}</span>
           ${j.stoppable && !j.stopping ? html`<button type="button" class="ghost compact job-stop" title=${`Stop: ${j.label}`} onClick=${() => askStop(j)}>${Icon.close(12)} Stop</button>` : null}</div>`)}
       </div>` : null}
     </span>

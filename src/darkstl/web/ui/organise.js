@@ -96,8 +96,8 @@ export function bulkItems(models, extra = []) {
   return [
     { id: "bulk-collect", label: "Collect into the app", sub: "copy their files into Dark STL's own folder, a game at a time", icon: "inbox",
       disabled: kept ? "These are already the copies Dark STL keeps." : false, run: () => queueAction("collect", models) },
-    { id: "bulk-glb", label: "Export as GLB", sub: "each with its textures, into the export folder (Settings)", icon: "download", run: () => queueAction("export_glb", models) },
-    { id: "bulk-packages", label: "Export packages", sub: "write each as a model package in the app's library, to open without the game", icon: "box",
+    ...exportItems(models, "bulk"),
+    { id: "bulk-packages", label: "Collect as model packages", sub: "write each as a model package in the app's library, to open without the game", icon: "box",
       run: () => queueAction("packages", models) },
     { id: "bulk-enhance", label: "Enhance with the current settings", sub: "the settings you last generated each game's models with; each kept as a saved variation", icon: "sparkle",
       disabled: configs === models.length ? "Configurable models are enhanced one at a time, from their own page." : false, run: () => queueAction("enhance", models) },
@@ -106,6 +106,24 @@ export function bulkItems(models, extra = []) {
     { id: "bulk-tag", label: "Tag…", icon: "tag", run: () => tagModels(models) },
     { id: "bulk-star", label: all ? "Take the star off" : "Star", icon: "star", filled: !all, run: () => starModels(models, !all) },
     ...extra,
+  ];
+}
+
+/** Export these models through the queue: STL (as the game has them, or enhanced with the settings their game's models
+ *  were last enhanced with), GLB, and each export preset saved on the Export tab. Into the folder the Export tab last
+ *  wrote to. `prefix`: the items' ids ("bulk", "card"). */
+export function exportItems(models, prefix = "bulk") {
+  const configs = models.filter((m) => m.configurable).length;
+  const presets = ui.get().exportPresets || [];
+  return [
+    { id: `${prefix}-stl`, label: "Export STL", sub: "as the game has it, in millimetres, into the folder you last exported to", icon: "download",
+      run: () => queueAction("export_stl", models) },
+    { id: `${prefix}-stl-enhanced`, label: "Export STL, enhanced", sub: "enhanced with the settings you last used for the game, then exported", icon: "sparkle",
+      disabled: configs === models.length ? "Configurable models are enhanced one at a time, from their own page." : false,
+      run: () => queueAction("export_stl_enhanced", models) },
+    { id: `${prefix}-glb`, label: "Export as GLB", sub: "with its textures, into the folder you last exported to", icon: "download", run: () => queueAction("export_glb", models) },
+    ...presets.map((p, i) => ({ id: `${prefix}-preset-${i}`, label: `Export as ${p.name}`, sub: `${p.format.slice(1).toUpperCase()}, ${p.units}${p.which === "enhanced" ? ", enhanced" : ""}`,
+      icon: "download", run: () => queueAction("export", models, { format: p.format, units: p.units, textures: !!p.textures, which: p.which || "original", preset: p.name }) })),
   ];
 }
 
@@ -174,8 +192,11 @@ async function finished(it, r, error) {
   if (error) { toast(error.stopped ? `Stopped: ${it.label}` : `${it.label}: ${msg(error)}`, 6000); return; }
   const failed = r?.failed?.length || 0;
   const but = failed ? ` (${plural(failed, "model")} couldn't be: the Queue page says why)` : "";
-  if (it.action === "export_glb") {
-    toast(`Exported ${plural(r.done, "model")} as GLB${but}`, { ms: 7000, action: r.folder ? { label: "Show folder", run: () => showInFolder(r.folder) } : null });
+  if (it.action.startsWith("export")) {
+    const one = r.done === 1 && r.items?.length === 1;
+    const many = it.label.replace(/^Exporting \S+ models?/, `Exported ${plural(r.done, "model")}`);
+    toast(`${one ? `Exported ${r.items[0].split(/[\\/]/).pop()}` : many}${but}`,
+      { ms: 7000, action: one ? { label: "Show in folder", run: () => showInFolder(r.items[0]) } : r.folder ? { label: "Show folder", run: () => showInFolder(r.folder) } : null });
   } else if (it.action === "enhance") {
     toast(`Enhanced ${plural(r.done, "model")}${but}. Each is kept as a saved variation on its page.`, 7000);
   } else {

@@ -17,6 +17,7 @@ import { Icon } from "./icons.js";
 import { collectModelItem, modelFilesItem, redrawModelItem, arrangeModel, combineModels } from "./games.js";
 import { markItems, Related } from "./organise.js";
 import { api, binUrl, info, plural, bytesText, followJob, stopJob, toast, showInFolder, pickFolder, pickFile, showError, errorDetails } from "./api.js";
+import { PeekBanner } from "./opengame.js";
 import { FixButton } from "./fixes.js";
 import { CommandBar } from "./layout.js";
 import { openMenu } from "./actions.js";
@@ -179,7 +180,7 @@ export function ModelPage({ route }) {
   const bar = { id: "mp-head", back: { id: "mp-back", run: back } };
   if (error) return html`<${ModelError} id=${id} variant=${variant} error=${error} bar=${bar} back=${back} retry=${() => { setError(""); setRetry((n) => n + 1); }} />`;
   if (!m) return html`<${CommandBar} ...${bar} title="" /><div class="pages"><p class="muted" id="model-opening">Opening the model…</p></div>`;
-  const up = entry ? [[entry.game, routeHash(placeRoute(entry.game))], [entry.category, routeHash(placeRoute(entry.game, entry.category))],
+  const up = m.peek ? [[`From ${m.peek.game}`, "#/"]] : entry ? [[entry.game, routeHash(placeRoute(entry.game))], [entry.category, routeHash(placeRoute(entry.game, entry.category))],
     ...(entry.group ? [[entry.group, routeHash(placeRoute(entry.game, entry.category, entry.group))]] : [])]
     : [[m.opened_game ? `Opened file · ${m.opened_game}` : "Opened file", "#/"]];
   const fileName = m.file.split(/[\\/]/).pop();
@@ -192,7 +193,7 @@ export function ModelPage({ route }) {
     modelFilesItem({ id: m.id, label: entry?.label || m.name }, m.variant),
     redrawModelItem(m),
     { sep: true },
-    { id: "open-file", label: "Open another model file…", icon: "file", run: () => ui.set({ dialog: { type: "open-file" } }) },
+    { id: "open-file", label: "Open another model…", icon: "file", run: () => ui.set({ dialog: { type: "open-file" } }) },
     ...(entry ? [{ sep: true }, ...markItems(entry)] : []),
     ...(entry && !m.configuration ? [{ sep: true },
       { id: "arrange", label: "Rename or move…", sub: "its in-game name, a folder of your own", icon: "edit", run: () => arrangeModel(entry) },
@@ -206,6 +207,7 @@ export function ModelPage({ route }) {
         <select id="variant-select" class="compact" value=${m.variant} onChange=${(e) => pick(e.target.value)}>
           ${m.variants.map((v) => html`<option key=${v} value=${v}>${variantName(v)}</option>`)}</select></label>` : null}
       more=${{ id: "mp-more", items: more }} />
+    ${m.peek ? html`<${PeekBanner} peek=${m.peek} model=${{ id: m.id, label: entry?.label || m.name, category: entry?.category, group: entry?.group }} />` : null}
     <div class="model-page" id="model-page" data-model=${m.id}>
       <${Workspace} key=${m.sid} m=${m} variant=${variant} switching=${switching} />
     </div>`;
@@ -1023,7 +1025,7 @@ function PoseTab({ m, posed, changePose, busy, call, args, setOpen, boneList, bo
       title="No animation and no bones turned: the model as its file holds it" onClick=${() => { setPlaying(false); changePose({ pose: null, bones: {} }); }}>Back to the bind pose</button></div>` : null}
     ${m.bones ? html`<${BonesSection} m=${m} posed=${posed} changePose=${changePose} call=${call} boneList=${boneList} boneSel=${boneSel} setBoneSel=${setBoneSel} />` : null}
     ${m.entry && !m.configuration ? html`<${AttachedModels} m=${m} call=${call} boneList=${boneList} places=${places} setPlaces=${setPlaces} />` : null}
-    <p class="muted export-note">The pose shown is what Generate works on and Export writes; each pose generated is kept, so switching back to one doesn't generate it again. Cloth and hair bones the animation doesn't move stay as in the bind pose.</p>
+    <p class="muted export-note">The pose shown is what Enhance works on and Export writes; each pose enhanced is kept, so switching back to one doesn't enhance it again. Cloth and hair bones the animation doesn't move stay as in the bind pose.</p>
   </div>`;
 }
 
@@ -1417,7 +1419,7 @@ function Variations({ m, result, run, setRun, variation }) {
   return html`<section class="insp-section" id="variations"><h3>Saved variations</h3>
     <p class="muted">Keep the enhanced model under a name, with what it was made with, beside the model in its package folder:
       show or export it again later, or start from its settings.</p>
-    ${!result ? html`<p class="muted" id="variation-none">Generate the enhanced model first, then save it here.</p>`
+    ${!result ? html`<p class="muted" id="variation-none">Enhance the model first, then save it here.</p>`
       : savedAs ? html`<p class="insp-note" id="variation-shown">${Icon.check(14)} The enhanced model shown is saved as <b>${savedAs.name}</b>.</p>`
       : html`<div class="variation-save"><input id="variation-name" value=${name} disabled=${!!run} aria-label="Name for the variation"
           placeholder=${`${num(result.stats.vertices)} vertices`} onInput=${(e) => setName(e.target.value)}
@@ -1477,6 +1479,8 @@ function ExportTab({ m, args, result, which, pose, posed, call, stats, printScal
   const [done, setDone] = useState(null);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState(null); // { text, at: "painter" | "file" }: shown in the section it came from
+  const presets = useStore(ui, (s) => s.exportPresets || []);
+  const [naming, setNaming] = useState(null); // the name of a preset being saved
   useEffect(() => {
     api("settings_get").then((r) => setWhere({ fallback: r.export_dir, painter: r.model_painter_found || null }), () => {});
   }, []);
@@ -1489,6 +1493,15 @@ function ExportTab({ m, args, result, which, pose, posed, call, stats, printScal
   const textured = format === ".obj" || format === ".glb";
   const fallback = where.fallback;
   const browse = async () => { const p = await pickFolder("Export to", folder || fallback); if (p) { setFolder(p); set({ folder: p }); } };
+  const savePreset = () => {
+    const n = (naming || "").trim();
+    if (!n) { setNaming(null); return; }
+    setPref({ exportPresets: [...presets.filter((p) => p.name !== n), { name: n, format, units: o.units, textures: !!(o.textures && textured), which }] });
+    setNaming(null);
+    toast(`Saved the export preset ${n}. The library's Export menus offer it too.`);
+  };
+  const usePreset = (p) => set({ format: p.format, units: p.units, textures: p.textures });
+  const dropPreset = (p) => setPref({ exportPresets: presets.filter((x) => x.name !== p.name) });
   /** `preset`: "painter" for Model Painter's GLB (textures and materials, Y up, <model>_for_painter.glb), else the settings below. */
   const go = async (preset) => {
     setBusy(preset || "file"); setError(null); setDone(null);
@@ -1533,6 +1546,9 @@ function ExportTab({ m, args, result, which, pose, posed, call, stats, printScal
       ${done?.preset ? doneBox : null}
     </section>
     <section class="insp-section" id="export-file"><h3>Save a file</h3>
+    ${presets.length ? html`<div class="export-presets" id="export-presets" role="group" aria-label="Export presets">${presets.map((p) => html`<span key=${p.name} class="preset-chip">
+      <button type="button" class=${`chip-btn${p.format === format && p.units === o.units ? " on" : ""}`} data-preset=${p.name} title=${`${p.format.slice(1).toUpperCase()}, ${p.units}${p.textures ? ", with textures" : ""}`}
+        onClick=${() => usePreset(p)}>${p.name}</button><button type="button" class="ghost compact preset-drop" aria-label=${`Delete the preset ${p.name}`} title="Delete this preset" onClick=${() => dropPreset(p)}>${Icon.close(10)}</button></span>`)}</div>` : null}
     <label class="field-block"><span>Format</span><select id="export-format" value=${format} onChange=${(e) => set({ format: e.target.value })}>
       ${formats.map((f) => html`<option key=${f.ext} value=${f.ext}>${f.label} (${f.ext})</option>`)}</select></label>
     <label class="field-block" title="The unit the file's numbers are in; slicers take STL in millimetres"><span>Units</span><select id="export-units" value=${o.units} onChange=${(e) => set({ units: e.target.value })}>
@@ -1548,7 +1564,13 @@ function ExportTab({ m, args, result, which, pose, posed, call, stats, printScal
         onInput=${(e) => setFolder(e.target.value)} onChange=${(e) => set({ folder: e.target.value.trim() })} />
       ${info().dialogs ? html`<button type="button" class="ghost" id="export-browse" onClick=${browse}>Browse…</button>` : null}</div>
       <small class="muted">${folder ? "" : "Empty: the export folder from Settings. "}Click it to see or change the whole path.</small></div>
-    <div class="insp-actions"><button type="button" class="primary" id="export-run" disabled=${!!busy} onClick=${() => go(null)}>${Icon.download(15)} ${busy === "file" ? "Exporting…" : "Export"}</button></div>
+    <div class="insp-actions"><button type="button" class="primary" id="export-run" disabled=${!!busy} onClick=${() => go(null)}>${Icon.download(15)} ${busy === "file" ? "Exporting…" : "Export"}</button>
+      ${naming === null ? html`<button type="button" class="ghost compact" id="export-preset-save" title="Keep this format, these units and textures under a name: the library's Export menus offer it for many models at once"
+        onClick=${() => setNaming("")}>Save as a preset…</button>` : null}</div>
+    ${naming !== null ? html`<div class="field-row" id="export-preset-naming"><input type="text" id="export-preset-name" value=${naming} placeholder="Preset name, e.g. Resin STL" aria-label="Preset name"
+        onInput=${(e) => setNaming(e.target.value)} onKeyDown=${(e) => { if (e.key === "Enter") { e.preventDefault(); savePreset(); } if (e.key === "Escape") { e.stopPropagation(); setNaming(null); } }} />
+      <button type="button" class="primary compact" id="export-preset-ok" onClick=${savePreset}>Save</button>
+      <button type="button" class="ghost compact" onClick=${() => setNaming(null)}>Cancel</button></div>` : null}
     ${errorNote("file")}
     ${done && !done.preset ? doneBox : null}
     <p class="muted export-note">STL and PLY are written Z-up, as slicers expect; OBJ and GLB Y-up. Game models often aren't watertight:
