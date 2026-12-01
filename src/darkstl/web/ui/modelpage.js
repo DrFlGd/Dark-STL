@@ -454,15 +454,16 @@ function Stage({ m, variant, which, setWhich, args, result, stats, posed, onBusy
       kept.current.clear();
     };
   }, []);
-  // each material's colour texture, for the textured view; or the Textures tab's chosen texture draped over every
-  // part, to see it on the model
+  // each material's colour texture, for the textured view; or the Textures tab's chosen texture draped over the parts
+  // that use it (drapeTargets), to see it on the model
   const texturePreview = useStore(ui, (s) => s.texturePreview);
   const draped = texturePreview?.sid === m.sid && m.textures.some((t) => t.key === texturePreview.key) ? texturePreview.key : "";
   const textures = useMemo(() => {
     const have = new Set(m.textures.map((t) => t.key));
+    const on = draped ? drapeTargets(m, draped) : null;
     const out = {};
     m.materials.forEach((mat, i) => {
-      const key = draped || mat.albedo;
+      const key = on?.has(i) ? draped : mat.albedo;
       if (key && have.has(key)) out[i] = binUrl("texture", { sid: m.sid, key, max: 2048 });
     });
     return out;
@@ -658,13 +659,32 @@ function ModelTab({ m, off, flags, setFlags, stats, printScale = 1 }) {
   </div>`;
 }
 
+const MAP_ROLES = ["albedo", "normal", "height", "specular", "detail_normal"];
+/** A texture's name without its folder, extension and map suffix ("o000631face_a" -> "o000631face"). */
+const stemOf = (name) => String(name || "").split(/[\\/]/).pop().toLowerCase().replace(/\.[a-z0-9]+$/, "").replace(/_[a-z0-9]{1,3}$/, "");
+/** The materials "Show on the model" drapes a texture over: those that use it (any map), else those whose maps
+ *  share its name (o000631_r goes with o000631_a's materials, not the face's), else every material. So a
+ *  character's clothing texture stays on the clothes and the face's on the face. */
+export function drapeTargets(m, key) {
+  const all = new Set(m.materials.map((_, i) => i));
+  const uses = new Set();
+  m.materials.forEach((mat, i) => { if (MAP_ROLES.some((r) => mat[r] === key)) uses.add(i); });
+  if (uses.size) return uses;
+  const names = new Map(m.textures.map((t) => [t.key, t.name || t.key]));
+  const stem = stemOf(names.get(key) || key);
+  const kin = new Set();
+  if (stem) m.materials.forEach((mat, i) => { if (MAP_ROLES.some((r) => mat[r] && stemOf(names.get(mat[r]) || mat[r]) === stem)) kin.add(i); });
+  return kin.size ? kin : all;
+}
+
 /** Textures: every texture found for the model, a bigger look at one with Save as PNG, the normal maps
  *  cleaned up and upsampled for displacement (with before and after to zoom into), and which each material uses. */
 function TexturesTab({ m, args, s, set, run, setRun, call, sendSettings, over, upscale, printScale }) {
   const [sel, setSel] = useState(m.textures[0]?.key || null);
   const [about, setAbout] = useState(null);
   const tex = m.textures.find((t) => t.key === sel);
-  // "Show on the model": the chosen texture draped over every part in the 3D view, following the selection
+  // "Show on the model": the chosen texture draped over the parts that use it (every part if none does) in the 3D
+  // view, following the selection
   const onModel = useStore(ui, (st) => st.texturePreview?.sid === m.sid);
   const drape = (on) => {
     ui.set({ texturePreview: on && sel ? { sid: m.sid, key: sel } : null });
@@ -744,7 +764,7 @@ function TexturesTab({ m, args, s, set, run, setRun, call, sendSettings, over, u
         <img src=${binUrl("texture", { sid: m.sid, key: tex.key, max: 1024 })} alt=${tex.name} /></a>
       <dl class="insp-dl"><dt>Image</dt><dd id="texture-info">${about || "…"}</dd><dt>From</dt><dd class="note-path">${tex.source}</dd></dl>
       <label class="check-row"><input type="checkbox" id="texture-on-model" checked=${onModel} onChange=${(e) => drape(e.target.checked)} />
-        <span>Show on the model<small class="muted">Drapes this texture over every part in the 3D view, in place of the materials' own colour maps, and follows the texture chosen here.</small></span></label>
+        <span>Show on the model<small class="muted">Drapes this texture over the parts that use it in the 3D view (every part if none does), in place of their own colour maps, and follows the texture chosen here.</small></span></label>
       <div class="insp-actions"><button type="button" class="ghost" id="texture-save" onClick=${save}>${Icon.download(14)} Save as PNG</button></div></section>` : null}
     <section class="insp-section" id="texture-upscale"><h3>Upscale for displacement</h3>
       <p class="muted">Displace reads the normal maps below. Clean them up and upsample them here to see what the settings do, texel by texel, and change

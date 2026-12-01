@@ -180,6 +180,17 @@ def test_add_a_folder_browse_open_enhance_export(page, app, weapon_dir, tmp_path
     page.wait_for_function(f"document.querySelector('#stage-canvas').dataset.texture === {first!r}")
     page.uncheck("#texture-on-model")
     page.wait_for_function("!document.querySelector('#stage-canvas').dataset.texture")
+    # on a model with several materials (a character's clothes and face) only the parts that use the texture take
+    # it, or those whose maps share its name; a texture no material is tied to covers the whole model
+    picked = page.evaluate("""async () => {
+      const { drapeTargets } = await import(new URL("ui/modelpage.js", location.href).href);
+      const m = { materials: [{ albedo: "o000631_a", normal: "o000631_n" }, { albedo: "o000631face_a", normal: "o000631face_n" }],
+        textures: ["o000631_a", "o000631_n", "o000631_r", "o000631face_a", "o000631face_n", "o000631face_r", "loose"]
+          .map((key) => ({ key, name: key })) };
+      return Object.fromEntries(m.textures.map((t) => [t.key, [...drapeTargets(m, t.key)]]));
+    }""")
+    assert picked == {"o000631_a": [0], "o000631_n": [0], "o000631_r": [0], "o000631face_a": [1],
+                      "o000631face_n": [1], "o000631face_r": [1], "loose": [0, 1]}
 
     # upsampling settings, AI models, and the maps made ready with before and after to zoom into
     page.select_option("#upsample", "ai")
