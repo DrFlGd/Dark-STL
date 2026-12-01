@@ -40,7 +40,11 @@ export function FromGame({ onChosen, busy }) {
     api("game_installs").then((r) => { if (live) setInstalls(r.installs || []); }, () => { if (live) setInstalls([]); });
     return () => { live = false; if (job.current) api("job_stop", { id: job.current }).catch(() => {}); };
   }, []);
-  useEffect(() => { if (!typed) setPath(folderFor(game, installs)); }, [game, installs]);
+  // the folder found for the game, unless one was typed or chosen: asked of a ref, as this effect can run after a path
+  // was typed (it was queued by the game being chosen just before)
+  const typedNow = useRef(false);
+  typedNow.current = typed;
+  useEffect(() => { if (!typedNow.current) setPath(folderFor(game, installs)); }, [game, installs]);
   const read = async () => {
     const p = path.trim().replace(/^"|"$/g, "");
     if (!game) { setError("Choose the game first."); return; }
@@ -71,7 +75,7 @@ export function FromGame({ onChosen, busy }) {
   }, [peek?.id, q, kind, limit]);
   useEffect(() => { setLimit(PAGE); }, [q, kind]);
   useEffect(() => { onChosen(chosen); }, [chosen]);
-  const browse = async () => { const p = await pickFolder(`Choose ${game || "the game"}'s install folder`, path || undefined); if (p) { setPath(p); setTyped(true); } };
+  const browse = async () => { const p = await pickFolder(`Choose ${game || "the game"}'s install folder`, path || undefined); if (p) { typedNow.current = true; setPath(p); setTyped(true); } };
   const installed = (installs || []).some((i) => i.game === game);
   return html`<div class="from-game" id="from-game">
     <div class="field-block"><label class="field-label" for="peek-game">Game</label>
@@ -81,7 +85,7 @@ export function FromGame({ onChosen, busy }) {
       </select></div></div>
     <div class="field-block"><label class="field-label" for="peek-path">Its folder</label>
       <div class="field-row"><input type="text" id="peek-path" value=${path} disabled=${!!reading} placeholder=${installs === null ? "Looking for it…" : "The game's install folder"}
-          onInput=${(e) => { setPath(e.target.value); setTyped(true); }} onKeyDown=${(e) => { if (e.key === "Enter") { e.preventDefault(); read(); } }} />
+          onInput=${(e) => { typedNow.current = true; setPath(e.target.value); setTyped(true); }} onKeyDown=${(e) => { if (e.key === "Enter") { e.preventDefault(); read(); } }} />
         ${info().dialogs ? html`<button type="button" class="ghost" id="peek-browse" disabled=${!!reading} onClick=${browse}>${Icon.folder(14)} Change…</button>` : null}
         <button type="button" class=${peek ? "ghost" : "primary"} id="peek-read" disabled=${!!reading || !game} onClick=${read}>${peek ? "Read again" : "List its models"}</button></div>
       ${!typed && path && installed ? html`<p class="muted small" id="peek-installed">Found on this computer.</p>` : null}
