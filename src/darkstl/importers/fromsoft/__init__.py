@@ -178,6 +178,27 @@ class FromSoftwareImporter(Importer):
     def stats(self, path: Path) -> dict | None:
         return files.model_stats(Path(path))
 
+    def diagnose(self, folder: Path, game: str) -> list[dict]:
+        from ...checks import step
+        from . import unpack as unpacking
+
+        try:
+            found = unpacking.detect(Path(folder), game)
+        except OSError:
+            found = None
+        if found is None:
+            return []
+        spec, where = found
+        heads = [a for a in spec.archives if (where / f"{a}{spec.header_ext}").is_file()]
+        lost = [a for a in heads if not (where / f"{a}.bdt").is_file()]
+        rows = [step("Packed archives", None, f"{', '.join(heads)} in {where}: {spec.game}'s models are inside them. "
+                     "Unpack (in the folder's menu) lists them all; Open one model › From a game opens one without "
+                     "unpacking the rest.")]
+        if lost:
+            rows.append(step("Archive data", False, f"{', '.join(a + '.bdt' for a in lost)} isn't there beside its header: "
+                             "verify the game's files (Steam: Properties › Installed Files)."))
+        return rows
+
     def folder_notes(self, folder: Path, found: list[CatalogEntry]) -> list[str]:
         packed = []
         for d in (folder, folder / "sd"):

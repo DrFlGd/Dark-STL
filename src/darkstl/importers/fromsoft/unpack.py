@@ -527,6 +527,16 @@ def run(p: Plan, groups: tuple[str, ...] | list[str], progress: Progress | None 
             "oodle": oodle}
 
 
+def run_files(p: Plan, paths: list[str], progress: Progress | None = None) -> dict:
+    """Write only the files ``paths`` (as the plan names them: ``/chr/c2010.chrbnd.dcx``) into ``p.dest``, with
+    the game's Oodle library: one model opened from a packed game (see darkstl.app.peek)."""
+    from dataclasses import replace
+
+    want = {x.lower() for x in paths}
+    files = [f for f in p.files if f.path.lower() in want]
+    return run(replace(p, files=files), sorted({f.group for f in files}), progress)
+
+
 def write_note(p: Plan, groups) -> None:
     old = read_note(p.dest) or {}
     data = {"app": "Dark STL", "game": p.game, "source": str(p.source),

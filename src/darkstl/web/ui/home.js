@@ -118,7 +118,7 @@ function HowItWorks() {
     <h2>From game model to print</h2>
     <ol class="how-list">
       <li><b>Pick a model</b> in a game's library and open it to see it with its textures.</li>
-      <li><b>Generate</b> evens out its vertices to the count you choose, then raises the surface detail its textures carry.</li>
+      <li><b>Enhance</b> evens out its vertices to the count you choose, then raises the surface detail its textures carry.</li>
       <li><b>Export</b> it as STL for your slicer, or OBJ, PLY or GLB; or hand it to Model Painter to make it watertight, cut it into pieces or paint it for a colour printer.</li>
     </ol>
   </section>`;
@@ -133,7 +133,7 @@ export function Home() {
       count=${html`<span class="page-count" id="home-counts">${plural(ov.games.length, "game")} · ${plural(ov.total, "model")}</span>`}
       search=${ov.games.length ? html`<${HomeSearch} />` : null}
       primary=${html`<button type="button" class="primary compact" id="home-add-folder" onClick=${addFolder}>${Icon.plus(15)} Add game folder…</button>`}
-      more=${{ id: "home-more", items: [{ id: "open-file", label: "Open a model file…", sub: "one file, without adding its folder", icon: "file", run: openFile }] }} />
+      more=${{ id: "home-more", items: [{ id: "open-file", label: "Open one model…", sub: "from a game or a file, without adding it", icon: "file", run: openFile }] }} />
     <div class="home">
       ${ov.error ? html`<p class="warn-note" role="alert">${ov.error}</p>` : null}
       <${Recent} ids=${recent} />
@@ -184,29 +184,43 @@ export const GAME_NOTES = {
   "Skyrim Special Edition": "Choose its install folder as it is (the one with Data): the models are read straight from the game's archives, nothing to extract, with loose files in Data taking their place as in the game. A folder extracted with BSA Browser works too.",
 };
 
-/** First start: no game folders yet. Each game Dark STL reads is a tile; clicking one says what to choose for it. */
+/** The families the first-run tiles are grouped in (a game no family names goes under Other games). */
+const FAMILIES = [
+  ["FromSoftware", /^(Dark Souls|Bloodborne|Sekiro|Elden Ring)/],
+  ["Bethesda", /^(Fallout|Skyrim)/],
+  ["Rockstar", /^Grand Theft Auto/],
+  ["Borderlands", /^(Borderlands|Tiny Tina)/],
+  ["Capcom (RE Engine)", /^(Resident Evil|Devil May Cry)/],
+  ["id Software", /^DOOM/],
+];
+
+export function gameFamilies(games) {
+  const out = FAMILIES.map(([name, rx]) => ({ name, games: games.filter((g) => rx.test(g)) }));
+  const placed = new Set(out.flatMap((f) => f.games));
+  out.push({ name: "Other games", games: games.filter((g) => !placed.has(g)) });
+  return out.filter((f) => f.games.length);
+}
+
+/** First start: no game folders yet. What to do first is at the top; each game Dark STL reads is a tile, grouped by
+ *  who made it, and a tile opens Add a game folder for that game, with what to choose for it. */
 function FirstRun({ error }) {
   const games = (info().games || []).filter((g) => g !== "Other models");
-  const [chosen, setChosen] = useState(null);
   return html`<div class="pages"><div class="first-run" id="first-run">
     <h1>Add your games</h1>
     <p>Dark STL lists the models in your games by game and kind (weapons, armour, characters and more), shows them with their textures,
       and turns them into detailed meshes you can 3D print. It only reads a game's folder; nothing in it is changed.</p>
     ${error ? html`<p class="warn-note" role="alert">${error}</p>` : null}
-    <h2 class="first-run-sub">Which game? <span class="muted">Click one for what to choose</span></h2>
-    <div class="first-games" id="first-games" role="list">${games.map((g) => html`<button type="button" role="listitem" key=${g} class=${`first-game${chosen === g ? " on" : ""}`}
-        data-game=${g} aria-pressed=${chosen === g ? "true" : "false"} title=${`What to choose for ${g}`} onClick=${() => setChosen(chosen === g ? null : g)}>
-      <${GameBadge} name=${g} size=${22} /><span>${g}</span></button>`)}</div>
-    ${chosen ? html`<div class="home-card first-game-note" id="first-game-note" data-game=${chosen}>
-      <h2><${GameBadge} name=${chosen} size=${18} /> ${chosen}</h2>
-      <p>${GAME_NOTES[chosen] || "Choose the game's install folder, or a folder of its extracted files."}</p>
-      <div class="home-actions"><button type="button" class="primary" id="first-add-game" onClick=${() => ui.set({ dialog: { type: "add-folder", game: chosen } })}>${Icon.plus(15)} Add this game's folder…</button></div>
-    </div>` : null}
-    <div class="home-actions">
+    <div class="home-actions" id="first-actions">
       <button type="button" class="primary" id="first-add-folder" onClick=${addFolder}>${Icon.plus(15)} Add a game folder…</button>
+      <button type="button" class="ghost" id="first-open-file" title="One model from a game, or a model file, without adding the game" onClick=${openFile}>Open one model…</button>
       <button type="button" class="ghost" id="first-add-collected" title="A folder of models Dark STL collected before, on this computer or another" onClick=${() => ui.set({ dialog: { type: "add-folder", collected: true } })}>${Icon.inbox(15)} Add collected files…</button>
-      <button type="button" class="ghost" id="first-open-file" title="One model file, without adding its folder" onClick=${openFile}>Open one model file…</button>
     </div>
+    <h2 class="first-run-sub">Or pick a game <span class="muted">Dark STL finds its folder when it's installed, and says what to choose</span></h2>
+    <div class="first-families" id="first-games">${gameFamilies(games).map((f) => html`<section class="first-family" key=${f.name} aria-label=${f.name}>
+      <h3 class="first-family-name">${f.name}</h3>
+      <div class="first-family-games">${f.games.map((g) => html`<button type="button" key=${g} class="first-game"
+          data-game=${g} title=${`Add ${g}`} onClick=${() => ui.set({ dialog: { type: "add-folder", game: g } })}>
+        <${GameBadge} name=${g} size=${22} /><span>${g}</span></button>`)}</div></section>`)}</div>
     <div class="home-card first-tips">
       <h2>Other folders</h2>
       <p><b>Any folder of extracted files</b>, such as .partsbnd, .chrbnd, .objbnd, .flver or .mesh files you've pulled out with other tools, or models FModel, UModel or Blender exported (.gltf, .glb, .fbx, .psk, .pskx, .obj) with their textures beside them.</p>

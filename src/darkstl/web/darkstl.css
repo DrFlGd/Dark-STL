@@ -510,3 +510,52 @@ a.card-tag:hover { border-color: var(--graphite); color: var(--ink); }
 .card.card-broken .thumb, .card.card-broken img { opacity: .55; }
 .card-broken-badge { position: absolute; top: 6px; left: 6px; display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px;
   border-radius: 10px; background: var(--danger); color: var(--white); font-weight: 700; font-size: 12px; padding: 0 4px; }
+
+/* Open one model › From a game (opengame.js) */
+.dialog-tabs { align-self: start; width: max-content; }
+#open-file-dialog { width: min(760px, calc(100vw - 32px)); }
+.from-game { display: grid; gap: 10px; min-width: 0; }
+.from-game .field-row input[type="text"] { flex: 1 1 260px; min-width: 0; }
+.peek-list { display: grid; gap: 8px; min-width: 0; }
+.peek-list .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.peek-list .search input { width: 100%; }
+.peek-body { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 10px; min-height: 0; }
+.peek-rows { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow: auto; border: 1px solid var(--steel-2); border-radius: var(--radius-s); background: var(--white); }
+.peek-rows li { display: flex; align-items: center; gap: 8px; padding: 5px 8px; cursor: pointer; font-size: 13px; min-width: 0; }
+.peek-rows li + li { border-top: 1px solid var(--steel-1, rgba(0,0,0,.06)); }
+.peek-rows li:hover { background: var(--steel-1, rgba(0,0,0,.04)); }
+.peek-rows li.on { background: var(--ink); color: var(--white); }
+.peek-rows li.on .muted { color: inherit; opacity: .75; }
+.peek-rows li.muted, .peek-rows li.peek-more { cursor: default; display: block; }
+.peek-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.peek-file { flex: 0 1 40%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: 12px; }
+.peek-chosen { display: grid; gap: 4px; align-content: start; min-width: 0; overflow-wrap: anywhere; }
+.peek-chosen .thumb { width: 100%; aspect-ratio: 1; }
+.peek-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 16px; padding: 7px 12px; border: 1px solid var(--steel-2);
+  border-radius: var(--radius-s); background: var(--white); font-size: 13px; }
+.peek-banner > .peek-text { flex: 1 1 240px; min-width: 0; }
+@media (max-width: 640px) { .peek-body { grid-template-columns: 1fr; } .peek-chosen { grid-template-columns: 72px 1fr; } .peek-chosen .thumb { grid-row: span 4; } }
+
+.export-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.preset-chip { display: inline-flex; align-items: center; gap: 2px; }
+.preset-drop { padding: 2px 4px; min-width: 0; }
+#export-preset-naming input { flex: 1 1 160px; min-width: 0; }
+
+/* checks.js: a folder's checks and the Game setup card */
+.check-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.check-steps li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 4px 6px; align-items: start; font-size: 13px; }
+.check-steps .check-mark { font-weight: 700; text-align: center; }
+.check-ok .check-mark { color: var(--ok, #2e7d32); }
+.check-bad .check-mark, .check-bad b { color: var(--danger, #c62828); }
+.check-info .check-mark { color: var(--steel-3, #888); }
+.check-what { min-width: 0; overflow-wrap: anywhere; }
+.folder-empty-checks summary { cursor: pointer; font-weight: 600; margin-bottom: 6px; }
+.warn-badge { margin-left: 6px; font-size: 11px; }
+.check-steps .fix-btn { grid-column: 2; justify-self: start; }
+
+/* first run: the actions first, then the games by family */
+#first-actions { margin-top: 4px; }
+.first-families { display: grid; gap: 14px; }
+.first-family-name { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--graphite, #666); font-weight: 700; }
+.first-family-games { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+#add-folder-note { font-size: 13.5px; }

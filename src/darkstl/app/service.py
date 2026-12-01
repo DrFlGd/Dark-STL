@@ -46,9 +46,10 @@ from ..library_collections import Collections
 from ..library_index import LibraryIndex, clean_stats, longest, model_stats
 from ..model import CatalogEntry, MeshOptions, SourceModel, path_id
 from ..thumbnails import ThumbnailCache
-from . import painter
+from . import painter, report
 from .bulk import QueueCommands
 from .organise import OrganiseCommands
+from .peek import PeekCommands
 from .config import Config, config_dir, filelists_dir, models_dir
 from .meshpack import pack_mesh
 
@@ -183,10 +184,19 @@ class Job:
         if self.stopping:
             raise Stopped()
 
+    def eta(self) -> float | None:
+        """Seconds left, from how far it has got in the time it has run (once that says something: 4 s in, 3% done)."""
+        if self.state != "running" or self.stopping:
+            return None
+        elapsed = time.time() - self.started
+        if elapsed < 4 or not 0.03 <= self.progress < 1:
+            return None
+        return round(elapsed * (1 - self.progress) / self.progress, 1)
+
     def as_json(self) -> dict:
         return {"id": self.id, "label": self.label, "state": self.state, "progress": round(self.progress, 4),
                 "message": self.message, "result": self.result, "error": self.error, "error_info": self.error_info,
-                "started": self.started,
+                "started": self.started, "eta": self.eta(),
                 "stoppable": self.stoppable and self.state == "running", "stopping": self.stopping}
 
 
@@ -498,7 +508,7 @@ def mesh_stats(mesh: TriMesh) -> dict:
 
 # ------------------------------------------------------------------ service
 
-class Service(OrganiseCommands, QueueCommands):
+class Service(OrganiseCommands, QueueCommands, PeekCommands):
     BYTES = {"model_mesh", "texture", "thumb", "texture_crop", "texture_preview", "variation_thumb"}
     # opening a model and what its page shows first: library previews pause while these run
     FOREGROUND = {"model_open", "model_mesh", "model_stats", "model_animations", "texture", "texture_info",
@@ -549,6 +559,7 @@ class Service(OrganiseCommands, QueueCommands):
         self.marks = Collections((config.path.parent if config.path else config_dir()) / "library" / "collections.json")
         self.library.mark = self._mark
         self._queue_init()  # bulk actions, run one after another (see bulk.py)
+        self._peek_init()  # games read to open one model from (see peek.py)
         if config.oodle:
             self._use_oodle(config.oodle)
 
@@ -850,6 +861,56 @@ class Service(OrganiseCommands, QueueCommands):
         log.info("Problem report saved: %s", path)
         return {"path": str(path), "name": path.name}
 
+    def _folder_facts(self, path: Path) -> tuple[str, list[CatalogEntry], list[str], int]:
+        """A library folder's game, the models its scan found, its notes and how many have their in-game name."""
+        with self.lock:
+            game = self.library.roots.get(path)
+            if game is None:
+                raise AppError(f"{path} isn't one of the game folders.")
+            found = [e for e in self.library.entries if self.library.root_of(e) == path]
+            notes = list(self.library.notes.get(path, []))
+        named = sum(1 for e in found if e.__dict__.get("_game_name"))
+        return game, found, notes, named
+
+    def cmd_folder_diagnose(self, args: dict) -> dict:
+        """Why a game folder's scan found what it found: the ladder of checks (see darkstl.checks.diagnose)."""
+        from .. import checks
+
+        path = Path(str(args.get("path") or ""))
+        game, found, notes, named = self._folder_facts(path)
+        steps = checks.diagnose(path, game, found, notes, named)
+        log.info("Checked %s (%s): %s", path, game, "; ".join(f"{s['label']}={s['ok']}" for s in steps))
+        return {"path": str(path), "game": game, "steps": steps}
+
+    def cmd_folder_report(self, args: dict) -> dict:
+        """A folder report zip (in the export folder): what the folder was recognised as, its layout and file types,
+        its archives' first bytes, the ladder of checks, its notes and the log lines about it. No game data beyond
+        the archives' headers."""
+        from .. import checks
+        from . import logs
+
+        path = Path(str(args.get("path") or ""))
+        game, found, notes, named = self._folder_facts(path)
+        steps = checks.diagnose(path, game, found, notes, named)
+        about = f"Folder report: {path} ({game})"
+        lines = [line for line in logs.tail(2000) if path.name in line or str(path) in line]
+        extra = {"checks.txt": f"{about}\n\n" + report.ladder_text(steps) + "\nNotes:\n" + "\n".join(notes or ["(none)"]) + "\n",
+                 "archives.txt": report.archive_headers(path) if path.is_dir() else "(the folder isn't there)\n",
+                 "scan log.txt": "\n".join(lines[-400:]) + "\n"}
+        saved = report.save(self, about, args.get("activity") or [], [str(path)], extra=extra, title="folder report")
+        return {"path": str(saved), "name": saved.name}
+
+    def cmd_game_setup(self, args: dict) -> dict:
+        """What a game needs from outside its folders (the Oodle library, an AES key, type mappings, file lists):
+        the rows that apply to it, each with whether it's there and its fix."""
+        from .. import checks
+
+        game = str(args.get("game") or "")
+        with self.lock:
+            folders = [r for r, g in self.library.roots.items() if g == game and not self._is_collection(r)]
+            notes = [n for r in folders for n in self.library.notes.get(r, [])]
+        return {"game": game, "rows": checks.game_setup(game, folders, notes)}
+
     def cmd_logs_open(self, args: dict) -> dict:
         """Show the logs' folder."""
         from . import logs
@@ -956,8 +1017,17 @@ class Service(OrganiseCommands, QueueCommands):
 
         return self._scan_job("Reading game folders", run, stoppable=False)  # the library would be left half read
 
-    def _scan_folder(self, lib: Library, path: Path, game: str | None, job: Job | None = None) -> None:
-        """Scan one folder into ``lib``, and keep what was found for the next start."""
+    def _scan_folder(self, lib: Library, path: Path, game: str | None, job: Job | None = None,
+                     reuse: bool = False) -> None:
+        """Scan one folder into ``lib``, and keep what was found for the next start. ``reuse``: when the folder
+        hasn't changed since its last scan was kept (a game read to open one model from, then added), use that."""
+        if reuse:
+            snap = Snapshot.load(self.snapshots, path, game, __version__)
+            if snap is not None and snap.unchanged():
+                snap.kept.restore(path)
+                lib.add_scanned(path, snap.game, snap.found, snap.notes, snap.configs)
+                lib.kept[path] = snap.kept
+                return
         report = (lambda i, name: job.report(job.progress, name if i < 0 else f"{i:,} files: {name}")) if job else None
         found = lib.add_root(path, game, report)
         g = lib.roots[path]
@@ -1114,7 +1184,7 @@ class Service(OrganiseCommands, QueueCommands):
         """The work of a scan job (see _scan), in ``job``."""
         lib = Library()
         for path, game in folders:
-            self._scan_folder(lib, path, game, job)
+            self._scan_folder(lib, path, game, job, reuse=not redraw and not replace)
         job.check()
         if redraw:
             with self.lock:
@@ -1404,6 +1474,9 @@ class Service(OrganiseCommands, QueueCommands):
             return [f for key in importers for f in by_key[key].shared_files(root, games[0], options.player_animations)]
 
         game_roots = [r for r in roots if self.library.roots.get(r) == games[0]]
+        for e in entries:  # a model opened from a game that isn't in the library: its folder there
+            peek_lib = self._peek_lib_of(e) if self.library.find(e.id) is None else None
+            game_roots += [r for r in (peek_lib.roots if peek_lib else ()) if r not in game_roots]
         progress = None
         if job is not None:
             n = len(entries)
@@ -1671,7 +1744,7 @@ class Service(OrganiseCommands, QueueCommands):
             if roots:  # (its textures may still be kept: all_textures)
                 return game, [], [], roots, collect.packages_folder(self.config.library_folder, game)
         if not entries:
-            raise AppError("Nothing to import: choose a model, a kind or a game.")
+            raise AppError("Nothing to collect: choose a model, a kind or a game.")
         games = sorted({e.game for e in entries})
         if len(games) > 1:
             raise AppError("Import one game at a time.")
@@ -1791,7 +1864,7 @@ class Service(OrganiseCommands, QueueCommands):
         n = len(wanted)
         for i, (path, variants) in enumerate(wanted.items()):
             job.check()
-            job.report(i / max(n, 1), f"Importing the configurable models' parts ({i + 1:,} of {n:,})")
+            job.report(i / max(n, 1), f"Collecting the configurable models' parts ({i + 1:,} of {n:,})")
             entry = entries.get(path)
             imp = (by_key.get(entry.importer) if entry is not None else None) or importer_for(path)
             try:
@@ -1937,9 +2010,9 @@ class Service(OrganiseCommands, QueueCommands):
 
             def write(e: CatalogEntry, rel: str, imp) -> None:
                 job.check()
-                job.report(seen[0] / max(n, 1), f"Importing {e.label} ({seen[0] + 1:,} of {n:,})")
+                job.report(seen[0] / max(n, 1), f"Collecting {e.label} ({seen[0] + 1:,} of {n:,})")
                 these = dataclasses.replace(
-                    options, progress=lambda m: job.report(seen[0] / max(n, 1), f"Importing {e.label}: {m}"))
+                    options, progress=lambda m: job.report(seen[0] / max(n, 1), f"Collecting {e.label}: {m}"))
                 variants = imp.variants(e.path)[:self.MAX_PACKAGE_VARIANTS] or [None]
                 models = []
                 for v in variants:
@@ -2001,7 +2074,7 @@ class Service(OrganiseCommands, QueueCommands):
             return result
 
         count = len(plain) + len(configurable)
-        label = f"Importing {count:,} model{'s' if count != 1 else ''} from {game}"
+        label = f"Collecting {count:,} model{'s' if count != 1 else ''} from {game}"
         if all_textures:
             label = f"{label} and its textures" if count else f"Keeping the textures of {game}"
         return {"job": self._scan_job(label, run).id}
@@ -2145,7 +2218,7 @@ class Service(OrganiseCommands, QueueCommands):
             collected = self._collected_roots()
             items = []
             for i in args.get("ids") or []:
-                e = self.library.find(str(i))
+                e = self.library.find(str(i)) or self._entry(str(i))  # (or a model opened from a game)
                 if e is not None:
                     items.append(self._entry_json(e, collected))
                 elif str(i) in self.opened and self.opened[str(i)].is_file():
@@ -2186,8 +2259,15 @@ class Service(OrganiseCommands, QueueCommands):
         return self._entry_json(entry)
 
     def _entry(self, entry_id: str) -> CatalogEntry | None:
+        """A library model, or one of a game read to open one model from (see peek.py)."""
         with self.lock:
-            return self.library.find(entry_id)
+            e = self.library.find(entry_id)
+        if e is not None:
+            return e
+        found = self._peek_entry(entry_id)
+        if found is not None:
+            return found[0]
+        return self._peek_remembered(entry_id) if entry_id else None
 
     # ------------------------------------------------------------ models
 
@@ -2255,6 +2335,13 @@ class Service(OrganiseCommands, QueueCommands):
             path = entry.path if entry else self.opened.get(model_id)
             if path is None:
                 raise AppError("That model isn't in the library any more (was its folder removed?)")
+        peeked = None if entry is None or self.library.find(entry.id) is not None else self._peek_entry(entry.id)
+        if peeked is not None:  # opened from a game that isn't in the library
+            self._peek_ready(entry)  # (a packed game's model unpacked first)
+            if peeked[1].plan is not None:
+                self._remember_opened(entry.path, peeked[1].game)
+            else:
+                self._remember_peeked(entry, peeked[1])
         variant = args.get("variant") or None
         config = entry.config if entry is not None else None
         rel = self._overlay_rel(entry) if entry is not None and config is None else None
@@ -2303,6 +2390,8 @@ class Service(OrganiseCommands, QueueCommands):
                 log.debug("stats of %s", entry.path, exc_info=True)
         out.update({"sid": sid, "id": model_id, "entry": self._entry_json(entry) if entry else None,
                     "opened_game": self.opened_game.get(model_id) if entry is None else None,
+                    "peek": {"id": peeked[1].id, "game": peeked[1].game, "root": str(peeked[1].root),
+                             "packed": peeked[1].plan is not None} if peeked is not None else None,
                     "enhanced": self._result_json(session) if session.result is not None else None,
                     "configurable_as": self._configurable_as(path) if config is None else [],
                     "assigned": self._assigned_json(session)})
@@ -2376,6 +2465,9 @@ class Service(OrganiseCommands, QueueCommands):
                 return None
         with self.lock:
             root = (lib or self.library).root_of(entry)
+        if root is None and lib is None:  # a model of a game read to open one model from
+            peek_lib = self._peek_lib_of(entry)
+            root = peek_lib.root_of(entry) if peek_lib is not None else None
         if root is None:
             return None
         try:
@@ -3263,6 +3355,11 @@ class Service(OrganiseCommands, QueueCommands):
         if path is None:
             return None
         draw = str(args.get("cached") or "") not in ("1", "true")
+        if draw and entry is not None and not path.is_file():
+            try:
+                self._peek_ready(entry)  # a packed game's model, chosen in Open one model: unpacked first
+            except Exception as exc:  # noqa: BLE001 - no preview
+                log.debug("Unpacking %s for its preview failed: %s", path, exc)
         posed = self._posed_preview(entry)
         try:
             # cached=1: only a preview drawn already (b"" when it isn't), so the page can show those at once.
@@ -3396,7 +3493,7 @@ class Service(OrganiseCommands, QueueCommands):
             return {**self._result_json(session), "kept": kept is not None, "mesh_reused": mesh is not None}
 
         name = session.model.variant or session.model.name
-        label = f"Evening out {name}" if only_mesh else f"Generating {name}"
+        label = f"Evening out {name}" if only_mesh else f"Enhancing {name}"
         return {"job": self.jobs.start(label, run, stoppable=True).id}
 
     def cmd_enhance_mesh(self, args: dict) -> dict:
@@ -3603,7 +3700,7 @@ class Service(OrganiseCommands, QueueCommands):
 
         folder, variant, session = self._variations_place(args)
         if session is None or session.result is None:
-            raise AppError("Generate the enhanced model first (Mesh or Displace tab).")
+            raise AppError("Enhance the model first (Mesh or Displace tab).")
         result, shown = session.result, self._result_json(session)
         name = str(args.get("name") or "").strip() or f"{shown['stats']['vertices']:,} vertices"
         made = getattr(result, "made_with", None) or {}
@@ -3695,7 +3792,7 @@ class Service(OrganiseCommands, QueueCommands):
             args = {**args, "format": ".glb", "units": "mm", "textures": True}
         if which == "enhanced":
             if session.result is None:
-                raise AppError("Generate the enhanced model first, or export the original.")
+                raise AppError("Enhance the model first, or export the original.")
             mesh = session.result.displaced
         else:
             mesh = session.build(mesh_options(args))

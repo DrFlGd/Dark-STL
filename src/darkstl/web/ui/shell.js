@@ -5,7 +5,8 @@ import { html, render } from "../lib/html.js";
 import { useStore } from "../lib/store.js";
 import { ui, initState } from "./state.js";
 import { setContext, ctx, routeHash } from "./context.js";
-import { api, toast, showError } from "./api.js";
+import { api, toast, showError, followJob } from "./api.js";
+import { watchQueue } from "./organise.js";
 import { Sidebar } from "./sidebar.js";
 import { StatusBar } from "./chrome.js";
 import { Home } from "./home.js";
@@ -45,6 +46,22 @@ export function mountShell(context) {
   listenForDrops();
   const start = context.platform.info?.start_file; // a model file the app was started with (Open with Dark STL)
   if (start) openPath(start);
+  reattachJobs();
+}
+
+/** Work started before the window was reloaded (a scan, an export, a collect) is shown again in the status bar, with
+ *  its Stop; the queue's own jobs are followed by the queue. */
+export async function reattachJobs() {
+  try {
+    const [jobs, queue] = await Promise.all([api("jobs"), api("queue")]);
+    const queued = new Set((queue?.items || []).map((i) => i.job).filter(Boolean));
+    const shown = new Set((ui.get().jobs || []).map((j) => j.id));
+    for (const j of jobs || []) {
+      if (!j.stoppable || queued.has(j.id) || shown.has(j.id)) continue;
+      followJob(j.id, j.label, null, j.started * 1000).catch(() => {});
+    }
+    if (queue?.active) watchQueue();
+  } catch { /* nothing to show */ }
 }
 
 /** Open a file or folder given to the window (dropped on it, or the app started with it): a model file opens on its

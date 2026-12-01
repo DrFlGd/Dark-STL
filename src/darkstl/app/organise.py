@@ -254,7 +254,7 @@ class OrganiseCommands:
         hair...), the parts a configurable model is made of, and the configurable models a model is part of."""
         from ..importers import IMPORTERS
 
-        lib = self.library
+        lib = self.library if self.library.find(e.id) is not None else (self._peek_lib_of(e) or self.library)
         out: list[tuple[str, CatalogEntry]] = []
         with self.lock:
             if e.config is not None:
@@ -358,8 +358,8 @@ class OrganiseCommands:
     def _note_problem(self, entry: CatalogEntry | None, **found) -> None:
         """Keep a problem found with a model (``error``: it couldn't be read; ``anim_error``: its animations
         couldn't), with what else is known of it."""
-        if entry is None or entry.config is not None:
-            return
+        if entry is None or entry.config is not None or self.library.find(entry.id) is None:
+            return  # (a model opened from a game that isn't in the library: nothing listed to mark)
         known = dict(self.index.stats(entry.game, entry.id) or {})
         if all(known.get(k) == v for k, v in found.items()):
             return

@@ -116,12 +116,12 @@ def folder_listing(root: Path, limit: int = LISTED) -> str:
 
 
 def save(service: Any, about: str = "", activity: list | None = None, folders: list[str] | None = None,
-         dest: Path | None = None) -> Path:
+         dest: Path | None = None, extra: dict[str, str] | None = None, title: str = "report") -> Path:
     """A problem report zip in ``dest`` (the export folder): diagnostics.txt, the page's Activity, the logs and
     each game folder's layout (``folders``: only those; default: every game folder of the library)."""
     dest = Path(dest or service.config.export_folder)
     dest.mkdir(parents=True, exist_ok=True)
-    path = dest / time.strftime("Dark STL report %Y-%m-%d %H%M%S.zip")
+    path = dest / time.strftime(f"Dark STL {title} %Y-%m-%d %H%M%S.zip")
     text = diagnostics(service)
     if about:
         text = f"About: {about}\n\n{text}"
@@ -143,6 +143,8 @@ def save(service: Any, about: str = "", activity: list | None = None, folders: l
             except OSError as exc:
                 listing = f"{root}: couldn't be listed ({exc})\n"
             z.writestr(f"folders/{i + 1:02d} {_safe(root.name)}.txt", listing)
+        for name, text in (extra or {}).items():
+            z.writestr(name, text)
         settings = {k: v for k, v in vars(service.config).items() if k not in ("path", "prefs")}
         z.writestr("settings.json", json.dumps(settings, indent=2, default=str))
     return path
@@ -152,4 +154,33 @@ def _safe(name: str) -> str:
     return "".join(c if c.isalnum() or c in " -_." else "_" for c in name)[:60] or "folder"
 
 
-__all__ = ["diagnostics", "folder_listing", "save"]
+def archive_headers(root: Path, limit: int = 40) -> str:
+    """The first 32 bytes of each archive in a game folder (up to ``limit``), which say their kind and version: no
+    game data beyond them."""
+    from ..checks import ARCHIVE_TYPES
+
+    out = []
+    for dirpath, _dirs, files in os.walk(root):
+        for f in sorted(files):
+            if os.path.splitext(f)[1].lower() not in ARCHIVE_TYPES:
+                continue
+            p = Path(dirpath) / f
+            try:
+                with open(p, "rb") as fh:
+                    head = fh.read(32)
+                size = p.stat().st_size
+            except OSError as exc:
+                out.append(f"{p.relative_to(root).as_posix()}: couldn't be read ({exc})")
+                continue
+            out.append(f"{p.relative_to(root).as_posix()}  {size:,} bytes  {head.hex(' ')}")
+            if len(out) >= limit:
+                return "\n".join(out + ["…"]) + "\n"
+    return "\n".join(out or ["(no archives)"]) + "\n"
+
+
+def ladder_text(steps: list[dict]) -> str:
+    marks = {True: "ok ", False: "NO ", None: " - "}
+    return "\n".join(f"[{marks[s['ok']]}] {s['label']}" + (f": {s['detail']}" if s.get("detail") else "") for s in steps) + "\n"
+
+
+__all__ = ["archive_headers", "diagnostics", "folder_listing", "ladder_text", "save"]

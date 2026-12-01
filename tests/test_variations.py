@@ -43,7 +43,7 @@ def test_a_variation_is_saved_shown_renamed_and_deleted(home, weapon_dir, tmp_pa
     item = _weapon(s)
     m = s.call("model_open", {"id": item["id"]})
     assert s.call("variations", {"sid": m["sid"]})["items"] == []
-    with pytest.raises(AppError, match="Generate the enhanced model first"):
+    with pytest.raises(AppError, match="Enhance the model first"):
         s.call("variation_save", {"sid": m["sid"], "name": "x"})
     made = wait(s, s.call("enhance", {"sid": m["sid"], "settings": SETTINGS})["job"])
     saved = wait(s, s.call("variation_save", {"sid": m["sid"], "name": "Strong relief"})["job"])

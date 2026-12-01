@@ -192,7 +192,7 @@ def test_open_a_model_and_read_its_mesh_and_textures(service):
 def test_enhance_then_export(service, tmp_path):
     item = service.call("models_query", {"game": "Dark Souls III", "category": "Weapons"})["items"][0]
     m = service.call("model_open", {"id": item["id"]})
-    with pytest.raises(AppError, match="Generate the enhanced model first"):
+    with pytest.raises(AppError, match="Enhance the model first"):
         service.call("export", {"sid": m["sid"], "which": "enhanced"})
     r = wait(service, service.call("enhance", {"sid": m["sid"], "settings": {"target_vertices": 4000}})["job"])
     assert 3000 < r["stats"]["vertices"] < 6000 and r["fields"] and r["fields"][0]["convention"]

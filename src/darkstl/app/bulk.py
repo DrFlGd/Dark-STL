@@ -24,9 +24,17 @@ KEEP_FINISHED = 30  # finished items still listed
 
 ACTIONS = {
     "collect": "Collect into the app",
-    "packages": "Export packages",
+    "packages": "Collect as model packages",
+    "export_stl": "Export STL",
+    "export_stl_enhanced": "Export STL, enhanced with the last settings",
     "export_glb": "Export as GLB",
+    "export": "Export with a preset",  # format, units, textures and which (original or enhanced) given
     "enhance": "Enhance with the current settings",
+}
+EXPORTS = {  # the fixed exports: (format, units, textures, which)
+    "export_stl": (".stl", "mm", False, "original"),
+    "export_stl_enhanced": (".stl", "mm", False, "enhanced"),
+    "export_glb": (".glb", "mm", True, "original"),
 }
 
 
@@ -142,9 +150,14 @@ class QueueCommands:
                 added.append(self._queue_add(action, label, [e.id for e in these], self._bulk_collect(these, action == "packages")))
         else:
             n = len(entries)
-            label = (f"Exporting {n:,} model{'s' if n != 1 else ''} as GLB" if action == "export_glb"
-                     else f"Enhancing {n:,} model{'s' if n != 1 else ''}")
-            run = self._bulk_export(entries, args) if action == "export_glb" else self._bulk_enhance(entries)
+            models = f"{n:,} model{'s' if n != 1 else ''}"
+            if action == "enhance":
+                label, run = f"Enhancing {models}", self._bulk_enhance(entries)
+            else:
+                spec = self._export_spec(action, args)
+                how = (f"as {spec['preset']}" if spec.get("preset") else f"as {spec['format'][1:].upper()}"
+                       + (", enhanced" if spec["which"] == "enhanced" else ""))
+                label, run = f"Exporting {models} {how}", self._bulk_export(entries, spec)
             added.append(self._queue_add(action, label, [e.id for e in entries], run))
         return {**self.cmd_queue({}), "added": [i.id for i in added]}
 
@@ -201,15 +214,53 @@ class QueueCommands:
 
         return run
 
-    def _bulk_export(self, entries: list, args: dict) -> Callable:
-        folder = str(args.get("folder") or self.config.export_folder)
+    def _export_spec(self, action: str, args: dict) -> dict:
+        """What a queued export writes: the fixed ones (EXPORTS), or one of the user's presets (``export``: its
+        ``format``, ``units``, ``textures``, ``which`` and its name, ``preset``). Into ``folder``, else the folder
+        the Export tab last wrote to, else the export folder of Settings."""
+        from ..export import FORMATS
+        from .service import UNITS, AppError
+
+        if action in EXPORTS:
+            fmt, units, textures, which = EXPORTS[action]
+            preset = ""
+        else:
+            fmt = str(args.get("format") or ".stl").lower()
+            units, textures = str(args.get("units") or "mm"), bool(args.get("textures", fmt in (".obj", ".glb")))
+            which, preset = str(args.get("which") or "original"), str(args.get("preset") or "")
+            if fmt not in FORMATS:
+                raise AppError(f"Can't export {fmt} files.")
+            if units not in UNITS:
+                raise AppError(f"There are no units '{units}'.")
+            if which not in ("original", "enhanced"):
+                raise AppError("Export the original or the enhanced model.")
+        last = ((self.config.prefs or {}).get("exportOpts") or {}).get("folder") if isinstance(self.config.prefs, dict) else None
+        folder = str(args.get("folder") or last or self.config.export_folder)
+        return {"format": fmt, "units": units, "textures": textures, "which": which, "folder": folder, "preset": preset}
+
+    def _bulk_export(self, entries: list, spec: dict) -> Callable:
+        folder = spec["folder"]
+        enhanced = spec["which"] == "enhanced"
 
         def run(job):
             def one(e, span):
+                if enhanced and e.config is not None:
+                    from .service import AppError
+
+                    raise AppError("Configurable models are enhanced one at a time, from their page.")
                 with self._opened(e) as sid:
-                    started = self.cmd_export({"sid": sid, "which": "original", "format": ".glb", "units": "mm",
-                                               "textures": True, "folder": folder})
-                    return self._await(job, started, span, f"Exporting {e.label}")["path"]
+                    mid = span[0] + (0.85 if enhanced else 0.0) * (span[1] - span[0])
+                    if enhanced:  # with the settings the game's models were last enhanced with
+                        self._await(job, self.cmd_enhance({"sid": sid, "settings": self._last_settings(e.game),
+                                                           "bulk": True}), (span[0], mid), f"Enhancing {e.label}")
+                    named = {}
+                    if enhanced:
+                        model = self.sessions[sid].model
+                        named["name"] = f"{Path(model.variant or model.name).stem}_enhanced"
+                    started = self.cmd_export({"sid": sid, "which": spec["which"], "format": spec["format"],
+                                               "units": spec["units"], "textures": spec["textures"], "folder": folder,
+                                               **named})
+                    return self._await(job, started, (mid, span[1]), f"Exporting {e.label}")["path"]
 
             out = self._each(job, entries, "Exporting", one)
             return {**out, "folder": folder}

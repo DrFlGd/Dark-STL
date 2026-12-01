@@ -91,6 +91,12 @@ class Importer:
         """Every model this importer can open under ``folder``."""
         return []
 
+    def diagnose(self, folder: Path, game: str) -> list[dict]:
+        """This importer's own checks of a game folder, for the ladder shown when a scan found nothing and in a
+        folder report (see :func:`darkstl.checks.diagnose`): its archives there, whether they open, what they need.
+        Each a :func:`darkstl.checks.step`; empty when the folder isn't one of its games'. Only looks (headers)."""
+        return []
+
     def folder_notes(self, folder: Path, found: list[CatalogEntry]) -> list[str]:
         """Things to tell the user about a folder they added (for example that its files are still packed)."""
         return []

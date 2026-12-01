@@ -13,7 +13,7 @@ import { Icon } from "./icons.js";
 import { Thumb } from "./thumbs.js";
 import { GameBadge } from "./gameicons.js";
 import { collectModelItem, modelFilesItem, redrawModelItem, arrangeModel, combineModels } from "./games.js";
-import { markItems, bulkItems, dragModels, relatedMenu } from "./organise.js";
+import { markItems, bulkItems, dragModels, relatedMenu, exportItems } from "./organise.js";
 
 export const openModel = (m) => { location.hash = routeHash(`model:${m.id}`); };
 
@@ -29,6 +29,7 @@ export function modelMenu(m) {
     { id: "show", label: "Show in folder", icon: "folder", run: () => showInFolder(m.file) },
     { id: "copy-path", label: "Copy file path", icon: "copy", run: () => navigator.clipboard?.writeText(m.file) },
     { sep: true },
+    ...exportItems([m], "card").slice(0, 2),
     collectModelItem(m),
     modelFilesItem(m),
     redrawModelItem(m),
