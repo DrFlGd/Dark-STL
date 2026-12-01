@@ -7,7 +7,7 @@
 import { html, useState, useEffect } from "../lib/html.js";
 import { useStore } from "../lib/store.js";
 import { ui, THEMES, SKINS, setTheme, setSkin } from "./state.js";
-import { api, info, plural, bytesText, toast, showInFolder, pickFolder, followJob, loadOverview } from "./api.js";
+import { api, info, plural, bytesText, toast, showInFolder, pickFolder, followJob, loadOverview, showError } from "./api.js";
 import { CommandBar } from "./layout.js";
 import { routeHash } from "./context.js";
 import { Icon } from "./icons.js";
@@ -80,7 +80,7 @@ function Engine({ part }) {
   const dirs = s.texture_dirs;
   const pickFile = async (start) => {
     try { return (await api("pick_file", { title: "Find the Oodle library (oo2core in the Sekiro or Elden Ring folder, bin\\x64\\oo2ext_7_win64.dll in Cyberpunk 2077's)", patterns: ["Oodle (oo2core*.dll;oo2ext*.dll;liboo2core*;kraken.dll)", "All files (*.*)"], start })).path; }
-    catch (e) { toast(msg(e)); return null; }
+    catch (e) { showError(e); return null; }
   };
   const shown = (p) => part === p;
   return html`
@@ -131,7 +131,7 @@ function Engine({ part }) {
         : s.model_painter_missing ? html`<span class="warn-text">${s.model_painter} isn't there any more.</span>`
         : html`<span class="muted">Not found. Exports are still saved; only Open in Model Painter needs it.</span>`}</p>
       <${PathRow} id="painter-path" value=${s.model_painter} placeholder=${s.model_painter_found && !s.model_painter ? "Found by itself: choose another to use that" : "Model Painter.exe"} busy=${busy}
-        browse=${async (start) => { try { return (await api("pick_file", { title: "Find Model Painter", patterns: ["Model Painter (*.exe;*.app)", "All files (*.*)"], start })).path; } catch (e) { toast(msg(e)); return null; } }}
+        browse=${async (start) => { try { return (await api("pick_file", { title: "Find Model Painter", patterns: ["Model Painter (*.exe;*.app)", "All files (*.*)"], start })).path; } catch (e) { showError(e); return null; } }}
         onSave=${(p) => save({ model_painter: p }, p ? "Saved where Model Painter is." : "Cleared: Dark STL looks for Model Painter by itself.")} />
     </section>
     <section class="ls-section" id="settings-previews">
@@ -143,7 +143,7 @@ function Engine({ part }) {
         <span>Pose characters in their previews<small class="muted">In a resting frame of an idle animation, when they have one; otherwise as before. Drawn posed as each comes into view.</small></span></label>
       <p class="muted">Hold the pointer over a card for a moment and its picture turns round the model.</p>
       <div><button type="button" class="ghost" id="previews-clear" title="Forget every preview: each is drawn again as it comes into view" onClick=${async () => {
-        try { const r = await api("thumbs_clear"); forgetThumbs(); toast(`Cleared ${plural(r.removed, "preview")}. They're drawn again as they come into view.`); } catch (e) { toast(msg(e)); }
+        try { const r = await api("thumbs_clear"); forgetThumbs(); toast(`Cleared ${plural(r.removed, "preview")}. They're drawn again as they come into view.`); } catch (e) { showError(e); }
       }}>Draw them again</button></div>
     </section>` : null}`;
 }
@@ -155,7 +155,7 @@ function UnrealGames({ s, busy, save }) {
   useEffect(() => setKeys(s.unreal_keys || ""), [s.unreal_keys]);
   const pickUsmap = async (start) => {
     try { return (await api("pick_file", { title: "Choose the game's type mappings (.usmap)", patterns: ["Type mappings (*.usmap)", "All files (*.*)"], start })).path; }
-    catch (e) { toast(msg(e)); return null; }
+    catch (e) { showError(e); return null; }
   };
   return html`<section class="ls-section" id="settings-unreal">
     <h2>Unreal games</h2>
@@ -183,7 +183,7 @@ function GameProfiles({ s, reload }) {
   const p = s.profiles || { shipped: [], user: [], problems: [] };
   const run = async (cmd, args, done) => {
     setBusy(true);
-    try { await api(cmd, args); if (done) toast(done); reload?.(); } catch (e) { toast(msg(e)); }
+    try { await api(cmd, args); if (done) toast(done); reload?.(); } catch (e) { showError(e); }
     setBusy(false);
   };
   const games = p.shipped.filter((x) => !x.defaults);

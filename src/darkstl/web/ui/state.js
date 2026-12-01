@@ -20,6 +20,8 @@ export const ui = createStore({
   menu: null,              // a right-click or More menu: { x, y, items, from }
   open: {},                // sidebar rows unfolded: { "<game>": true, "<game>/<category>": true }
   jobs: [],                // [{ id, label, started, progress }]
+  activity: [],            // what happened, newest first (api.js noteActivity): errors, finished work
+  activitySeen: 0,         // when Activity was last opened (newer errors badge its button)
   modelPlace: null,        // { game, category, group } of the model whose page is open
   theme: "system",
   skin: "drafting",

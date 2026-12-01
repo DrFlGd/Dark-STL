@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 from .binary import FormatError
+from ....errors import NeedsFile
 
 _LIBRARY_NAMES = (
     "oo2core_9_win64.dll",
@@ -112,12 +113,11 @@ def _load():
         _lib = lib
         return lib
     detail = ("; ".join(errors)) if errors else "no Oodle library found"
-    raise FormatError(
-        "This file uses Oodle (Kraken) compression, used by Sekiro, Elden Ring and Cyberpunk 2077. "
-        "Point Dark STL at the game's Oodle library (oo2core_6_win64.dll beside Sekiro or Elden Ring, "
-        "bin\\x64\\oo2ext_7_win64.dll in Cyberpunk 2077's folder) under Settings > Oodle, with --oodle, "
-        f"or with DARKSTL_OODLE. Details: {detail}"
-    )
+    raise NeedsFile(
+        "This file is compressed with Oodle, and Dark STL needs the game's own Oodle library to read it "
+        "(oo2core_6_win64.dll in Sekiro's or Elden Ring's folder, oo2core_8_win64.dll beside DOOM Eternal, "
+        "bin\\x64\\oo2ext_7_win64.dll in Cyberpunk 2077's). It wasn't found: choose it in Settings > Game tools > "
+        f"Oodle. Details: {detail}", "oodle")
 
 
 def oodle_decompress(payload: bytes, uncompressed_size: int) -> bytes:

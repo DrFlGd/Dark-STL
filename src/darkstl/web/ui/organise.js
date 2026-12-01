@@ -6,7 +6,7 @@ import { useStore } from "../lib/store.js";
 import { ui } from "./state.js";
 import { routeHash } from "./context.js";
 import { Icon } from "./icons.js";
-import { api, followJob, loadOverview, toast, plural, showInFolder } from "./api.js";
+import { api, followJob, loadOverview, toast, plural, showInFolder, showError } from "./api.js";
 import { openMenu } from "./actions.js";
 import { Thumb } from "./thumbs.js";
 import { GameBadge } from "./gameicons.js";
@@ -32,7 +32,7 @@ export async function starModels(models, on) {
     await api("models_star", { ids: models.map((m) => m.id), star: on });
     await marked();
     toast(on ? `Starred ${named(models)}` : `Took the star off ${named(models)}`, { ms: 3500, action: on ? { label: "Show starred", run: () => { location.hash = "#/starred"; } } : null });
-  } catch (e) { toast(msg(e)); }
+  } catch (e) { showError(e); }
 }
 
 export const addToCollection = (models) => ui.set({ dialog: { type: "collection-add", models } });
@@ -54,7 +54,7 @@ export async function addIdsTo(c, ids) {
     const already = ids.length - r.added;
     toast(r.added ? `Added ${plural(r.added, "model")} to ${c.name}${already ? ` (${already} ${already === 1 ? "was" : "were"} in it already)` : ""}`
       : `${ids.length === 1 ? "It's" : "They're"} in ${c.name} already`, { ms: 4500, action: { label: "Show it", run: () => { location.hash = routeHash(`collection:${c.id}`); } } });
-  } catch (e) { toast(msg(e)); }
+  } catch (e) { showError(e); }
 }
 
 export async function removeFrom(c, models) {
@@ -62,7 +62,7 @@ export async function removeFrom(c, models) {
     await api("collection_remove", { id: c.id, ids: models.map((m) => m.id) });
     await marked();
     toast(`Took ${named(models)} out of ${c.name}`);
-  } catch (e) { toast(msg(e)); }
+  } catch (e) { showError(e); }
 }
 
 /** A collection's menu (right-click in the menu, ⋯ on its page). */
@@ -137,7 +137,7 @@ export async function queueAction(action, models, extra = {}) {
     toast(added.length === 1 ? `Queued: ${added[0].label}` : `Queued ${added.length} jobs: one for each game`,
       { ms: 5000, action: { label: "Show the queue", run: () => { location.hash = "#/queue"; } } });
     watchQueue();
-  } catch (e) { toast(msg(e)); }
+  } catch (e) { showError(e); }
 }
 
 let watching = false;
@@ -223,7 +223,7 @@ export async function relatedMenu(at, m) {
     const r = await api("model_related", { id: m.id });
     openMenu(at, r.items.length ? [{ head: `Goes with ${m.label}` }, ...r.items.map((x) => ({ id: `related-${x.id}`, label: x.label, sub: x.relation, icon: "link",
       run: () => { location.hash = routeHash(`model:${x.id}`); } }))] : [{ id: "related-none", label: "Nothing goes with it", disabled: true, run() {} }]);
-  } catch (e) { toast(msg(e)); }
+  } catch (e) { showError(e); }
 }
 
 /** The models that go with one (the rest of its armour set, its low-detail copy, its variants, the

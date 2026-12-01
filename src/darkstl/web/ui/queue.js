@@ -6,7 +6,7 @@ import { html, useEffect } from "../lib/html.js";
 import { useStore } from "../lib/store.js";
 import { ui } from "./state.js";
 import { Icon } from "./icons.js";
-import { api, plural, toast, showInFolder } from "./api.js";
+import { api, plural, toast, showInFolder, showError } from "./api.js";
 import { CommandBar } from "./layout.js";
 import { watchQueue } from "./organise.js";
 
@@ -25,7 +25,7 @@ function outcome(it) {
 function Item({ it }) {
   const live = it.state === "waiting" || it.state === "running";
   const stop = async () => {
-    try { ui.set({ queue: await api("queue_stop", { id: it.id }) }); } catch (e) { toast(String(e.message || e)); }
+    try { ui.set({ queue: await api("queue_stop", { id: it.id }) }); } catch (e) { showError(e); }
   };
   const failed = it.result?.failed || [];
   return html`<li class=${`queue-item queue-${it.state}`} data-item=${it.id} data-state=${it.state}>
@@ -56,7 +56,7 @@ export function QueuePage() {
   }, []);
   const items = [...(q?.items || [])].reverse(); // newest first
   const finished = items.filter((i) => !["waiting", "running"].includes(i.state)).length;
-  const clear = async () => { try { ui.set({ queue: await api("queue_clear") }); } catch (e) { toast(String(e.message || e)); } };
+  const clear = async () => { try { ui.set({ queue: await api("queue_clear") }); } catch (e) { showError(e); } };
   return html`<${CommandBar} id="queue-head" title=${html`<h1 class="crumbs">${Icon.queue(18)}<span class="crumbs-name">Queue</span></h1>`}
       count=${html`<span class="page-count" id="queue-count">${q ? (q.active ? `${q.active} to do` : "Nothing running") : ""}</span>`}
       primary=${finished ? html`<button type="button" class="ghost" id="queue-clear" title="Take the finished ones off the list" onClick=${clear}>Clear finished</button>` : null} />

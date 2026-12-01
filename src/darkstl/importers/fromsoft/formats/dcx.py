@@ -17,6 +17,7 @@ import struct
 import zlib
 
 from .binary import FormatError
+from ....errors import Damaged
 
 DCX_MAGICS = (b"DCX\0", b"DCP\0")
 
@@ -30,7 +31,8 @@ def _inflate(data: bytes, expected_size: int | None = None) -> bytes:
     out = decomp.decompress(data)
     out += decomp.flush()
     if expected_size is not None and expected_size >= 0 and len(out) != expected_size:
-        raise FormatError(f"Decompressed size {len(out)} does not match header size {expected_size}")
+        raise Damaged(f"the file is cut short or damaged: it unpacks to {len(out):,} bytes, but its header says {expected_size:,}. "
+                      "Verify the game's files (Steam: Properties > Installed Files), then Rescan")
     return out
 
 

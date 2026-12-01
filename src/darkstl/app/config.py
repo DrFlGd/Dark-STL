@@ -53,6 +53,9 @@ def default_export_dir() -> Path:
     return (docs if docs.is_dir() else Path.home()) / "Dark STL exports"
 
 
+OPENED = 20  # model files opened on their own that are remembered
+
+
 @dataclass
 class Config:
     game_folders: list[dict] = field(default_factory=list)  # [{"path": ..., "game": ...}], in the order added
@@ -64,6 +67,7 @@ class Config:
     prefs: dict = field(default_factory=dict)  # the page's own preferences
     posed_previews: bool = True  # draw characters' previews in a resting frame of an idle animation
     last_enhance: dict = field(default_factory=dict)  # game -> the settings it was last generated with (bulk Enhance)
+    opened: list = field(default_factory=list)  # model files opened on their own: [{"path", "game"}], newest first
     path: Path | None = field(default=None, repr=False, compare=False)
 
     @classmethod
@@ -74,11 +78,13 @@ class Config:
         except (OSError, ValueError):
             raw = {}
         keys = ("game_folders", "texture_dirs", "oodle", "export_dir", "library_dir", "model_painter", "prefs",
-                "posed_previews", "last_enhance")
+                "posed_previews", "last_enhance", "opened")
         known = {k: raw[k] for k in keys if k in raw}
         cfg = cls(**known)
         cfg.game_folders = [f for f in cfg.game_folders if isinstance(f, dict) and f.get("path")]
         cfg.posed_previews = bool(cfg.posed_previews)
+        cfg.opened = [o for o in cfg.opened if isinstance(o, dict) and o.get("path")][:OPENED] \
+            if isinstance(cfg.opened, list) else []
         # what Finish, Cut and the painted 3MF kept (moved to Model Painter in 0.55.0): ignored, and gone once saved
         cfg.prefs = retired.prefs(cfg.prefs)
         last = cfg.last_enhance if isinstance(cfg.last_enhance, dict) else {}

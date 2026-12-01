@@ -13,12 +13,11 @@ import mimetypes
 import os
 import secrets
 import threading
-import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from .service import AppError, Service
+from .service import AppError, Service, error_info
 
 WEB_ROOT = Path(__file__).resolve().parent.parent / "web"
 TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
@@ -110,11 +109,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, b"Not found", "text/plain")
         try:
             data = self.server.service.call(cmd, query)
-        except AppError as exc:
-            return self._send(400, str(exc).encode("utf-8"), "text/plain; charset=utf-8")
         except Exception as exc:  # noqa: BLE001
-            traceback.print_exc()
-            return self._send(500, f"{type(exc).__name__}: {exc}".encode("utf-8"), "text/plain; charset=utf-8")
+            info = error_info(exc)
+            return self._send(400 if isinstance(exc, AppError) else 500, info["error"].encode("utf-8"),
+                              "text/plain; charset=utf-8")
         if data is None:
             return self._send(404, b"Nothing to show", "text/plain")
         ctype = "image/png" if data[:4] == b"\x89PNG" else "application/octet-stream"
@@ -141,9 +139,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": f"{cmd} is read with GET /bin/{cmd}"})
         try:
             result = self.server.service.call(cmd, args)
-        except AppError as exc:
-            return self._json(400, {"error": str(exc)})
         except Exception as exc:  # noqa: BLE001
-            traceback.print_exc()
-            return self._json(500, {"error": f"{type(exc).__name__}: {exc}"})
+            return self._json(400 if isinstance(exc, AppError) else 500, error_info(exc))
         self._json(200, {"result": result})

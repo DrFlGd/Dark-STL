@@ -414,3 +414,84 @@ def find_cached(games: Iterable[str], max_age: float = 30.0) -> list[dict]:
     result = find(key)
     _cache = (now, key, result)
     return result
+
+
+# What a game's install folder holds, as the add-folder dialog says it when a folder doesn't look like the game
+# chosen ("Dark STL expected ..."). Words for people, not a check.
+EXPECTED: dict[str, str] = {
+    "Elden Ring": "the Game folder, with eldenring.exe and Data0.bhd",
+    "Sekiro": "sekiro.exe and Data1.bhd",
+    "Dark Souls III": "the Game folder, with DarkSoulsIII.exe and Data1.bhd",
+    "Dark Souls II": "the Game folder, with DarkSoulsII.exe and GameDataEbl.bhd",
+    "Dark Souls Remastered": "DarkSoulsRemastered.exe and its chr, obj and parts folders",
+    "Dark Souls": "DARKSOULS.exe and dvdbnd0.bhd5 (or the folders UDSFM unpacked)",
+    "Cyberpunk 2077": "the bin and archive folders (archive\\pc\\content)",
+    "DOOM Eternal": "DOOMEternalx64vk.exe and the base folder",
+    "DOOM: The Dark Ages": "DOOMTheDarkAges.exe and the base folder",
+    "StarCraft II": ".build.info and the SC2Data folder",
+    "Fallout 3": "Fallout3.exe and the Data folder with its .bsa archives",
+    "Fallout: New Vegas": "FalloutNV.exe and the Data folder with its .bsa archives",
+    "Fallout 4": "Fallout4.exe and the Data folder with its .ba2 archives",
+    "Skyrim": "TESV.exe and the Data folder with its .bsa archives",
+    "Skyrim Special Edition": "SkyrimSE.exe and the Data folder with its .bsa archives",
+    "Resident Evil 2": "re2.exe and re_chunk_000.pak",
+    "Resident Evil 3": "re3.exe and re_chunk_000.pak",
+    "Resident Evil 4": "re4.exe and re_chunk_000.pak",
+    "Resident Evil 7": "re7.exe and re_chunk_000.pak",
+    "Resident Evil Village": "re8.exe and re_chunk_000.pak",
+    "Devil May Cry 5": "DevilMayCry5.exe and re_chunk_000.pak",
+    "Grand Theft Auto III": "gta3.exe and the models folder (gta3.img)",
+    "Grand Theft Auto: Vice City": "gta-vc.exe and the models folder (gta3.img)",
+    "Grand Theft Auto: San Andreas": "gta_sa.exe and the models folder (gta3.img)",
+    "Grand Theft Auto IV": "GTAIV.exe and the pc folder",
+    "Grand Theft Auto V": "GTA5.exe (or GTA5_Enhanced.exe) and its .rpf archives",
+    "Returnal": "the Returnal folder, with Content\\Paks inside",
+    "Borderlands": "the Binaries and WillowGame folders",
+    "Borderlands 2": "the Binaries and WillowGame folders",
+    "Borderlands: The Pre-Sequel": "the Binaries and WillowGame folders",
+    "Borderlands 3": "the OakGame folder, with Content\\Paks inside",
+    "Tiny Tina's Wonderlands": "the Wonderlands folder, with Content\\Paks inside",
+    "Borderlands 4": "the OakGame folder, with Content\\Paks inside",
+}
+
+# folder names that hold many games' folders: a library of games, not one game
+LIBRARIES = {"common", "steamapps", "steamlibrary", "games", "epic games", "gog games", "xboxgames", "rockstar games",
+             "program files", "program files (x86)"}
+
+
+def games_below(folder: Path, detect: Callable[[Path], str | None], skip: Iterable[Path] = (),
+                limit: int = 300) -> list[dict]:
+    """The games' folders inside ``folder`` (one or two levels down: a Steam library's steamapps\\common, a
+    Games folder), as ``[{"path", "game"}]``, for a folder chosen that holds several games. ``detect``
+    names a folder's game; folders in ``skip`` (already in the library) are left out."""
+    folder = Path(folder)
+    skip = {Path(p) for p in skip}
+    try:
+        children = sorted((p for p in folder.iterdir() if p.is_dir()), key=lambda p: p.name.lower())
+    except OSError:
+        return []
+    look: list[Path] = []
+    for c in children:
+        if c.name.lower() == "steamapps" and (c / "common").is_dir():
+            try:
+                look += sorted((p for p in (c / "common").iterdir() if p.is_dir()), key=lambda p: p.name.lower())
+            except OSError:
+                pass
+        elif c.name.lower() in LIBRARIES:
+            try:
+                look += sorted((p for p in c.iterdir() if p.is_dir()), key=lambda p: p.name.lower())
+            except OSError:
+                pass
+        else:
+            look.append(c)
+    out = []
+    for p in look[:limit]:
+        if p in skip:
+            continue
+        try:
+            game = detect(p)
+        except Exception:  # noqa: BLE001 - a folder that can't be read is no game
+            game = None
+        if game:
+            out.append({"path": str(p), "game": game})
+    return out

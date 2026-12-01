@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import struct
 
-from ....errors import FormatError
+from ....errors import FormatError, NeedsFile
 from ..formats.props import ObjectRef, Props
 from ..formats.upk import Reader
 from .props import Array4, SoftRef, Struct4
@@ -339,10 +339,10 @@ def reader_for(pkg, root, game: str | None):
                 return skip_properties(pkg, r, e)
             except FormatError:
                 pass
-            raise FormatError(f"{pkg.stem} is cooked without property names, so Dark STL needs the game's type "
-                              f"mappings: a .usmap file made for this version of the game (dump one from the running "
-                              f"game with UE4SS or Dumper-7). Add it in Settings under Unreal games, or put it in the "
-                              f"game folder, then open the model again")
+            raise NeedsFile(f"{pkg.stem} is stored without property names, so Dark STL needs the game's type "
+                            f"mappings to read it: a .usmap file made for this version of the game (UE4SS or Dumper-7 "
+                            f"can make one from the running game). Add it in Settings > Game tools > Unreal games, or "
+                            f"put it in the game folder, then open the model again.", "usmap")
         return missing
     reader = UnversionedReader(m, pkg.versions.ue5 >= 1004, pkg.versions.ue5 >= 1007)
 

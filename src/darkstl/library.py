@@ -76,6 +76,23 @@ class Kept:
                     pass
 
 
+def empty_note(root: Path, game: str) -> str:
+    """What to say of a folder no models were found in: what was looked for, for the game it was added as."""
+    from .installs import EXPECTED
+
+    try:
+        n = sum(1 for _ in zip(range(10_001), Path(root).rglob("*")))
+    except OSError:
+        n = 0
+    held = ("It's empty." if n == 0 else "It holds one file, not a model Dark STL reads." if n == 1 else
+            f"It holds {'over 10,000' if n > 10_000 else f'{n:,}'} files and folders, none of them models Dark STL reads.")
+    if game in EXPECTED:
+        return (f"No {game} models were found in this folder. {held} Dark STL expected {EXPECTED[game]}: choose the "
+                "game's install folder, or a folder of model files extracted from it.")
+    return (f"No models were found in this folder. {held} Choose the game's install folder, or a folder of model files "
+            "extracted from it (.partsbnd, .chrbnd, .flver, .fbx, .gltf, .glb, .psk, .obj...).")
+
+
 def scan_folder_kept(root: str | os.PathLike, game: str | None = None,
                      progress: Callable[[int, str], None] | None = None) \
         -> tuple[list[CatalogEntry], list[str], Kept]:
@@ -102,8 +119,7 @@ def scan_folder_kept(root: str | os.PathLike, game: str | None = None,
             if state is not None:
                 kept.state[imp.key] = state
     if not found and not notes:
-        notes.append("No models were found in this folder. Choose the game's folder (unpacked), or a folder of "
-                     "extracted model files such as .partsbnd, .chrbnd, .objbnd, .flver, .fbx, .gltf or .obj.")
+        notes.append(empty_note(root, game))
     return sorted(found, key=lambda e: e.sort_key), notes, kept
 
 

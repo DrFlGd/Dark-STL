@@ -108,8 +108,14 @@ const onControl = (e) => !!e.target.closest?.("button, a[href], summary");
 export function onWindowKey(e) {
   const s = ui.get();
   if (s.menu && e.key === "Escape") { closeMenu(); return; }
-  if (s.dialog || s.menu || e.defaultPrevented || typing(e)) return;
+  if (s.dialog || s.menu || e.defaultPrevented) return;
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (key === "o" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) { // Ctrl+O: open one model file
+    e.preventDefault();
+    ui.set({ dialog: { type: "open-file" } });
+    return;
+  }
+  if (typing(e)) return;
   if (key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
     const shown = (el) => el && el.offsetParent !== null;
     const page = document.querySelector("#main-root [data-search]");

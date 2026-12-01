@@ -4,7 +4,8 @@
 import { html, render } from "../lib/html.js";
 import { useStore } from "../lib/store.js";
 import { ui, initState } from "./state.js";
-import { setContext, ctx } from "./context.js";
+import { setContext, ctx, routeHash } from "./context.js";
+import { api, toast, showError } from "./api.js";
 import { Sidebar } from "./sidebar.js";
 import { StatusBar } from "./chrome.js";
 import { Home } from "./home.js";
@@ -41,6 +42,40 @@ export function mountShell(context) {
   mount("dialog-root", Dialogs);
   mount("menu-root", ContextMenu);
   addEventListener("keydown", onWindowKey);
+  listenForDrops();
+  const start = context.platform.info?.start_file; // a model file the app was started with (Open with Dark STL)
+  if (start) openPath(start);
+}
+
+/** Open a file or folder given to the window (dropped on it, or the app started with it): a model file opens on its
+ *  own page, a folder opens Add a game folder with it filled in. */
+export async function openPath(path) {
+  try {
+    const c = await api("folder_check", { path });
+    if (c.exists) { ui.set({ dialog: { type: "add-folder", path: c.path } }); return; }
+    const m = await api("model_open", { path });
+    location.hash = routeHash(`model:${m.id}`);
+  } catch (e) { showError(e, { about: `Opening ${path}` }); }
+}
+
+/** Files dropped on the window: the desktop app's window gives their paths (Tauri's drag-drop event); a browser
+ *  doesn't, so there the drop says how to open a file instead. */
+function listenForDrops() {
+  const ev = globalThis.__TAURI__?.event;
+  if (ev?.listen) {
+    ev.listen("tauri://drag-drop", (e) => {
+      const paths = e?.payload?.paths || [];
+      if (paths.length) openPath(paths[0]);
+      if (paths.length > 1) toast(`Opened the first of ${paths.length} dropped files.`);
+    }).catch(() => {});
+    return;
+  }
+  addEventListener("dragover", (e) => { if ([...(e.dataTransfer?.types || [])].includes("Files")) e.preventDefault(); });
+  addEventListener("drop", (e) => {
+    if (![...(e.dataTransfer?.types || [])].includes("Files")) return;
+    e.preventDefault();
+    toast("A browser doesn't say where a dropped file is: use Open one model file (Ctrl+O) and paste its path.", 6000);
+  });
 }
 
 export { ui };

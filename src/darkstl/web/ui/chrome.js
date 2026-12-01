@@ -4,7 +4,8 @@ import { html, useEffect, useState } from "../lib/html.js";
 import { useStore } from "../lib/store.js";
 import { ui, setPref, cycleTheme, resolvedTheme, nextTheme, THEMES } from "./state.js";
 import { Icon } from "./icons.js";
-import { plural, stopJob } from "./api.js";
+import { plural, stopJob, toast, errorDetails } from "./api.js";
+import { FixButton, saveReport } from "./fixes.js";
 
 const themeName = (t) => (t === "system" ? "System" : THEMES.find(([v]) => v === t)?.[1].replace(/ \(.*\)$/, "") || t);
 
@@ -82,12 +83,44 @@ function jobText(j) {
   return html`${j.label}${j.progress > 0 && j.progress < 1 ? ` ${Math.round(j.progress * 100)}%` : "…"} <${Elapsed} since=${j.started} />`;
 }
 
-// The status bar's right end shows the work going on. Clicking it stops that work (when it can be
-// stopped: generating, exporting, scanning, collecting); with more than one thing running, "N running"
-// lists them all, each with its own Stop.
+/** Stop a job; one that has run a while (30 s) asks first, as what it made so far is lost. */
+function askStop(j) {
+  if (Date.now() - j.started < 30000) { stopJob(j.id); return; }
+  ui.set({ dialog: { type: "confirm", title: `Stop ${j.label.charAt(0).toLowerCase() + j.label.slice(1)}?`, button: "Stop",
+    text: `It has been running for ${Math.round((Date.now() - j.started) / 1000)} s.${j.message ? ` Now: ${j.message}.` : ""} What it was making is dropped (files it already wrote are kept).`,
+    run: () => stopJob(j.id) } });
+}
+
+const when = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+/** Activity: what happened this session (errors with what can be done about them, work that finished), newest
+ *  first. Errors since it was last opened badge its button. */
+function Activity({ open, setOpen }) {
+  const s = useStore(ui, (st) => ({ activity: st.activity || [], seen: st.activitySeen || 0 }));
+  const fresh = s.activity.filter((a) => a.level === "error" && a.t > s.seen).length;
+  const toggle = () => { if (!open) ui.set({ activitySeen: Date.now() }); setOpen(!open); };
+  return html`<span class="status-activity">
+    <button type="button" class=${`status-job status-activity-btn${fresh ? " has-errors" : ""}`} id="status-activity" aria-expanded=${open ? "true" : "false"}
+      title="What happened: errors and finished work" onClick=${toggle}>${fresh ? html`<span class="dot error"></span>${plural(fresh, "problem")}` : "Activity"}</button>
+    ${open ? html`<div class="jobs-panel activity-panel" role="dialog" aria-label="Activity" id="activity-panel">
+      ${s.activity.length ? s.activity.map((a, i) => html`<div class=${`job activity-${a.level}`} key=${`${a.t}-${i}`}>
+        <span><small class="muted">${when(a.t)}</small> ${a.text}${a.about ? html`<br /><small class="muted">While: ${a.about}</small>` : null}${a.ref ? html`<br /><small class="muted">Ref ${a.ref}</small>` : null}</span>
+        <span class="activity-actions">
+          ${a.fix?.action ? html`<${FixButton} fix=${a.fix} about=${a.about} />` : null}
+          ${a.level === "error" ? html`<button type="button" class="ghost compact" title="Copy this message and what's known about it"
+            onClick=${async () => { try { await navigator.clipboard.writeText(errorDetails(Object.assign(new Error(a.text), a), a.about)); toast("Copied."); } catch { toast("Couldn't copy.", { error: true }); } }}>Copy</button>` : null}</span></div>`)
+      : html`<p class="muted">Nothing yet this session.</p>`}
+      <div class="activity-foot"><button type="button" class="ghost compact" id="activity-report" onClick=${() => saveReport("from Activity")}>Save a problem report…</button></div>
+    </div>` : null}
+  </span>`;
+}
+
+// The status bar's right end shows the work going on: clicking it lists what's running; the Stop beside it stops
+// the latest (asking first when it has run a while). Activity, beside it, lists what happened.
 export function StatusBar() {
   const s = useStore(ui, (st) => ({ jobs: st.jobs, ready: st.ready, overview: st.overview }));
   const [open, setOpen] = useState(false);
+  const [act, setAct] = useState(false);
   if (!s.ready) return null;
   const latest = s.jobs[s.jobs.length - 1];
   const ov = s.overview;
@@ -96,17 +129,18 @@ export function StatusBar() {
   return html`<div class="statusbar-inner">
     <span class="status-library" id="status-library">${ov ? (games ? `${plural(games, "game")} · ${plural(ov.total, "model")}` : "No game folders yet") : "Reading the library…"}</span>
     <span class="status-jobs">
-      ${latest ? html`<button type="button" class=${`status-job${canStop ? " can-stop" : ""}`} id="status-job" data-job=${latest.id}
-          aria-expanded=${canStop ? null : open ? "true" : "false"}
-          title=${canStop ? `Click to stop: ${latest.label}` : latest.stopping ? "Stopping at its next step" : "Show what's running"}
-          onClick=${() => (canStop ? stopJob(latest.id) : setOpen(!open))}>
-        <span class="dot busy"></span><span class="status-job-text">${jobText(latest)}</span>${canStop ? html`<span class="status-stop" aria-hidden="true">${Icon.close(12)} Stop</span>` : null}</button>
-        ${s.jobs.length > 1 ? html`<button type="button" class="status-job status-more" id="status-more" aria-expanded=${open ? "true" : "false"} title="Show what's running" onClick=${() => setOpen(!open)}>· ${s.jobs.length} running</button>` : null}`
+      <${Activity} open=${act} setOpen=${(v) => { setAct(v); if (v) setOpen(false); }} />
+      ${latest ? html`<button type="button" class="status-job" id="status-job" data-job=${latest.id}
+          aria-expanded=${open ? "true" : "false"} title=${latest.stopping ? "Stopping at its next step" : "Show what's running"}
+          onClick=${() => { setOpen(!open); setAct(false); }}>
+        <span class="dot busy"></span><span class="status-job-text">${jobText(latest)}</span></button>
+        ${canStop ? html`<button type="button" class="status-job status-stop-btn" id="status-stop" title=${`Stop: ${latest.label}`} onClick=${() => askStop(latest)}>${Icon.close(12)} Stop</button>` : null}
+        ${s.jobs.length > 1 ? html`<button type="button" class="status-job status-more" id="status-more" aria-expanded=${open ? "true" : "false"} title="Show what's running" onClick=${() => { setOpen(!open); setAct(false); }}>· ${s.jobs.length} running</button>` : null}`
         : ov?.scanning ? html`<span class="status-idle"><span class="dot busy"></span>Reading game folders…</span>`
         : html`<span class="status-idle"><span class="dot"></span>Ready</span>`}
       ${open && s.jobs.length ? html`<div class="jobs-panel" role="dialog" aria-label="Background work">
         ${s.jobs.map((j) => html`<div class="job" key=${j.id} data-job=${j.id}><span>${j.stopping ? `Stopping ${j.label}…` : j.label}${j.message ? html`<br /><small class="muted">${j.message}</small>` : null}</span><span class="muted"><${Elapsed} since=${j.started} /></span>
-          ${j.stoppable && !j.stopping ? html`<button type="button" class="ghost compact job-stop" title=${`Stop: ${j.label}`} onClick=${() => stopJob(j.id)}>${Icon.close(12)} Stop</button>` : null}</div>`)}
+          ${j.stoppable && !j.stopping ? html`<button type="button" class="ghost compact job-stop" title=${`Stop: ${j.label}`} onClick=${() => askStop(j)}>${Icon.close(12)} Stop</button>` : null}</div>`)}
       </div>` : null}
     </span>
   </div>`;

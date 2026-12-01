@@ -11,12 +11,12 @@ from __future__ import annotations
 
 import zlib
 
-from ....errors import FormatError
+from ....errors import Encrypted, FormatError
 
 MAGIC = b"BLTE"
 
 
-class EncryptedError(FormatError):
+class EncryptedError(Encrypted):
     """A frame is encrypted (``E``); StarCraft II hardly uses them, and Dark STL can't read them."""
 
 
