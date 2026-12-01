@@ -42,7 +42,7 @@ from .. import variations
 from ..errors import FormatError
 from ..export import FORMATS, PAINTED_3MF_MOVED, ExportOptions, export_mesh
 from ..geometry.mesh import TriMesh
-from ..library import Library, Snapshot, detect_game, folder_relation, known_games
+from ..library import OTHER_MODELS, Library, Snapshot, detect_game, folder_relation, known_games
 from ..library_collections import Collections
 from ..library_index import LibraryIndex, clean_stats, longest, model_stats
 from ..model import CatalogEntry, MeshOptions, SourceModel, path_id
@@ -874,6 +874,22 @@ class Service(OrganiseCommands, QueueCommands):
                 f["collected"] = self._is_collection(Path(f["path"]))
                 f["packed"] = self._packed(Path(f["path"]), g["name"]) if not f["collected"] else None
         return {"scanning": self.scanning > 0, "games": games, "total": sum(g["count"] for g in games)}
+
+    def cmd_game_installs(self, args: dict) -> dict:
+        """Where the games Dark STL reads are installed on this computer (Steam, Epic, GOG, Battle.net,
+        Rockstar, Xbox...), for the add-folder dialog to suggest. Only folders that exist; ``added`` marks
+        ones already in the library."""
+        from .. import installs
+
+        games = [g for g in known_games() if g != OTHER_MODELS]
+        with self.lock:
+            roots = dict(self.library.roots)
+        out = []
+        for found in installs.find_cached(games):
+            path = Path(found["path"])
+            outer, _inner = folder_relation(path, roots)
+            out.append({**found, "added": path in roots or outer is not None})
+        return {"installs": out}
 
     def cmd_folder_check(self, args: dict) -> dict:
         raw = str(args.get("path") or "").strip().strip('"')
