@@ -37,24 +37,46 @@ DATA_HEADER = 30  # the header in front of each file in data.###
 
 
 def read_build_info(path: Path) -> list[dict[str, str]]:
-    """The rows of ``.build.info``, as {column name: value}."""
+    """The rows of ``.build.info``, as {column name: value} (a byte-order mark, Windows line ends and blank lines
+    are allowed for; a short row's missing cells are empty)."""
     try:
-        text = Path(path).read_text("utf-8", "replace")
+        text = Path(path).read_text("utf-8-sig", "replace")
     except OSError:
         return []
     lines = [ln for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]
     if not lines:
         return []
-    cols = [c.split("!", 1)[0].strip() for c in lines[0].split("|")]
-    return [dict(zip(cols, (v.strip() for v in ln.split("|")))) for ln in lines[1:]]
+    cols = [c.split("!", 1)[0].strip() for c in lines[0].lstrip("\ufeff").split("|")]
+    rows = []
+    for ln in lines[1:]:
+        cells = [v.strip() for v in ln.split("|")]
+        cells += [""] * (len(cols) - len(cells))
+        rows.append(dict(zip(cols, cells)))
+    return rows
 
 
-def active_build(rows: list[dict[str, str]], products: tuple[str, ...] = ("s2",)) -> dict[str, str] | None:
-    """The row of the build the install runs: an active one of the product, else any of the product."""
-    mine = [r for r in rows if r.get("Product", "").lower() in products] or \
-        [r for r in rows if "Product" not in r]
+def row_product(row: dict[str, str], products: tuple[str, ...] = ("s2",), cdn: tuple[str, ...] = ("sc2",)) -> str:
+    """Whether a ``.build.info`` row is the game's: "mine" (its Product is one of ``products``, or its CDN path
+    ends in one of ``cdn``: ``tpr/sc2``), "other" (another product or CDN path is named) or "unknown" (neither is
+    given: StarCraft II's own installs leave Product empty)."""
+    product = (row.get("Product") or "").strip().lower()
+    path = (row.get("CDN Path") or "").strip().lower().rstrip("/")
+    last = path.rsplit("/", 1)[-1] if path else ""
+    if (product and product in products) or (last and last in cdn):
+        return "mine"
+    if product or last:
+        return "other"
+    return "unknown"
+
+
+def active_build(rows: list[dict[str, str]], products: tuple[str, ...] = ("s2",),
+                 cdn: tuple[str, ...] = ("sc2",)) -> dict[str, str] | None:
+    """The row of the build the install runs: an active one of the game, else any of the game; rows that name
+    no product at all count as the game's when none names it."""
+    kinds = [row_product(r, products, cdn) for r in rows]
+    mine = [r for r, k in zip(rows, kinds) if k == "mine"] or [r for r, k in zip(rows, kinds) if k == "unknown"]
     for r in mine:
-        if r.get("Active", "1") == "1" and r.get("Build Key"):
+        if r.get("Active", "1") in ("1", "") and r.get("Build Key"):
             return r
     return next((r for r in mine if r.get("Build Key")), None)
 
@@ -86,7 +108,7 @@ def config_path(data_dir: Path, key: str) -> Path | None:
 
 # -- local indexes -------------------------------------------------------------------------------------------
 
-_IDX_NAME = re.compile(r"^([0-9a-f]{2})([0-9a-f]{8})\.idx$", re.I)
+_IDX_NAME = re.compile(r"^([0-9a-f]{2})([0-9a-f]{6,14})\.idx$", re.I)
 
 
 def bucket_of(ekey: bytes) -> int:
@@ -144,11 +166,13 @@ class LocalIndex:
 
     def __init__(self, data_dir: Path):
         keys, locs, sizes = [], [], []
+        self.files = 0
         self.key_bytes = 9
         self.offset_bits = 30
         for p in index_files(data_dir):
             raw = p.read_bytes()
             h = read_index_header(raw)
+            self.files += 1
             self.key_bytes, self.offset_bits = h.key_bytes, h.offset_bits
             step = h.key_bytes + h.offset_bytes + h.size_bytes
             n = min(h.entries_size, len(raw) - h.entries_at) // step
@@ -249,17 +273,29 @@ class Encoding:
 class Storage:
     """A CASC install: files read by content key or encoded key."""
 
-    def __init__(self, install: Path, data_dir: Path, products: tuple[str, ...] = ("s2",)):
+    def __init__(self, install: Path, data_dir: Path, products: tuple[str, ...] = ("s2",),
+                 cdn: tuple[str, ...] = ("sc2",), trail: list[str] | None = None):
+        """``trail`` gathers what each step found, for the folder's notes and the log."""
         self.install, self.data_dir = Path(install), Path(data_dir)
-        build = active_build(read_build_info(self.install / ".build.info"), products)
+        self.trail = trail if trail is not None else []
+        rows = read_build_info(self.install / ".build.info")
+        build = active_build(rows, products, cdn)
         if build is None:
-            raise FormatError(".build.info names no StarCraft II build")
+            said = "; ".join(f"Product {r.get('Product') or '(empty)'}, CDN Path {r.get('CDN Path') or '(empty)'}, "
+                             f"Active {r.get('Active') or '(empty)'}" for r in rows[:3])
+            raise FormatError(f".build.info names no StarCraft II build ({len(rows)} rows: {said or 'none'})")
         self.build_key = build["Build Key"].lower()
         self.version = build.get("Version", "")
+        self.trail.append(f".build.info: {len(rows)} row(s), build key {self.build_key[:8]}…, "
+                          f"version {self.version or '?'}, product {build.get('Product') or '(empty)'}, "
+                          f"CDN path {build.get('CDN Path') or '(empty)'}")
         conf = config_path(self.data_dir, self.build_key)
         if conf is None:
             raise FormatError(f"the build config {self.build_key} isn't in {self.data_dir.name}/config")
         self.config = read_config(conf)
+        self.trail.append(f"build config {conf.relative_to(self.data_dir).as_posix()}: "
+                          + ", ".join(sorted(k for k in self.config if k in ("root", "encoding", "vfs-root",
+                                                                                 "install", "download"))))
         try:
             self.root_ckey = bytes.fromhex(self.config["root"][0])
             enc = self.config["encoding"]
@@ -267,7 +303,9 @@ class Storage:
         except (KeyError, IndexError, ValueError):
             raise FormatError("the build config names no root or encoding file") from None
         self.index = LocalIndex(self.data_dir / "data")
+        self.trail.append(f"{len(self.index):,} index entries in {self.index.files} .idx files")
         self.encoding = Encoding(self.read_ekey(self.encoding_ekey))
+        self.trail.append(f"encoding file: {self.encoding.page_count} pages")
 
     def _archive(self, n: int) -> Path:
         path = self.data_dir / "data" / f"data.{n:03d}"

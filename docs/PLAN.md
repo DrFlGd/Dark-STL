@@ -855,7 +855,11 @@ Zezula: the storage and the MNDX root), the wowdev.wiki CASC page, the marisa-tr
 Checked only on synthetic files so far.
 
 **Storage.** `.build.info` (install root) is a `|`-separated table whose first line names the
-columns (`Build Key!HEX:16`); the active row of product `s2` gives the build key. The build
+columns (`Build Key!HEX:16`); the active row of the game gives the build key. A real install
+(5.0.17.98745, 0.57.2) leaves the *Product* column empty and names the game only by its *CDN Path*
+(`tpr/sc2`): a row is the game's when its Product is `s2` or its CDN path ends in `sc2`
+(`recognise.products` / `cdn_paths` in the profile), unknown when it names neither (taken when no
+row names the game), and another game's only when it names another product. The build
 config (`SC2Data/config/<k[0:2]>/<k[2:4]>/<k>`, `key = value` text) gives the root file's content
 key (`root`) and the encoding file's content and encoded keys (`encoding`). The encoding file
 (BLTE; big-endian header `EN`, version, key sizes, page sizes in KB, page counts, ESpec block size)
@@ -881,8 +885,10 @@ trie (a name's number is its terminal node's rank). MAR 0 holds the packages
 (`mods/liberty.sc2mod/base.sc2assets`), MAR 1 the names inside a package, MAR 2 the full names;
 the CKey entries (flags with the package number in the low 24 bits and 0x80000000 on a name's last
 entry, content key, size) come grouped per name of MAR 1. A full name is split at the longest
-package it starts with and looked up in MAR 1, and the group's entry of that package gives its
-content key. The list of names is kept in the importer's cache per build.
+package it starts with (compared without regard to case, a separator after it taken off, as
+CascLib's `FindMndxPackage` does) and looked up in MAR 1, and the group's entry of that package
+gives its content key; an entry no full name reaches is named by its package and its MAR 1 name
+(0.57.2: nothing the root lists is lost). The list of names is kept in the importer's cache per build.
 
 **Mods.** Files live in mods (`mods/<name>.sc2mod/`) and campaigns (`campaigns/<name>.sc2campaign/`):
 `base.sc2assets/Assets/...` (models, textures), `base.sc2data/GameData/*.xml` (the data
@@ -940,7 +946,15 @@ mods' units in groups of their own (`Terran (Nova)`); `Assets/Buildings/<Race>/.
 Props, by tileset; `Assets/Effects/...` → Effects; terrain and cliffs → Map Pieces; the rest →
 Objects by folder. `_LOD`, `_Low` and placeholder copies are hidden by default. A folder is
 StarCraft II when it has `.build.info` naming product `s2`, an `SC2Data` folder, or `mods`/
-`campaigns` folders holding `.sc2mod`/`.sc2campaign` folders (an extraction), or sits inside one.
+`campaigns` folders holding `.sc2mod`/`.sc2campaign` folders (an extraction), or sits inside one
+(or is its `mods` folder, or holds one a folder or two down). Since 0.57.2 a folder without that
+layout that holds `.m3` models anywhere below (a CascView export of `Assets\...` alone) is read as
+loose files named by their paths below it: textures by asset path (from the name's last `Assets`
+folder) or file name, `.m3a` files beside the models. **What was read**: each step (`.build.info`
+row, build config, index entries, encoding pages, the root file's signature, version, name counts and
+samples, the files matched and joined, the names and `.m3` count) is kept on the store; when a
+recognised folder gives no model, its note names the step that came up empty and the whole trail,
+which also goes to `darkstl.log` (warning; info when models were found).
 
 **Collect and packages.** Packages hold the mesh, skeleton, weights, materials, textures and the
 sampled sequences (the model's and its `.m3a`s'). *Game files* writes each file a model reads out
