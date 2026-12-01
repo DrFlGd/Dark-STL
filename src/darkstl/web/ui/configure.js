@@ -8,7 +8,7 @@ import { useStore } from "../lib/store.js";
 import { ui, setPref } from "./state.js";
 import { routeHash } from "./context.js";
 import { Icon } from "./icons.js";
-import { api, plural, toast } from "./api.js";
+import { api, plural, toast, showError } from "./api.js";
 
 const KEEP = 40; // configurable models whose choices are remembered
 const msg = (e) => String(e?.message || e);
@@ -49,7 +49,7 @@ export function ConfigureTab({ m, switching }) {
       await save({ ...c, presets: [...c.presets.filter((p) => p.name !== name), { name, choices: c.chosen }] }, m);
       setNaming(null);
       toast(`Saved the preset ${name}`);
-    } catch (e) { toast(msg(e)); }
+    } catch (e) { showError(e); }
   };
   return html`<div class="tab-pad" id="configure-tab">
     <section class="insp-section"><h3>${c.label}</h3>
@@ -126,7 +126,7 @@ function ConfigEditor({ m }) {
       await save({ ...c, label: d.label.trim() || c.label, slots }, m);
       done();
       toast("Saved to your configurations");
-    } catch (e) { toast(msg(e)); } finally { setBusy(false); }
+    } catch (e) { showError(e); } finally { setBusy(false); }
   };
   const remove = async () => {
     setBusy(true);
@@ -137,7 +137,7 @@ function ConfigEditor({ m }) {
       if (r.still_listed) reopen();
       else location.hash = "#/";
       toast(r.still_listed ? "Removed your version: the list's own shows again" : "Removed the configuration");
-    } catch (e) { toast(msg(e)); } finally { setBusy(false); }
+    } catch (e) { showError(e); } finally { setBusy(false); }
   };
   const vec = (values, onSet, label, unit) => html`<div class="config-vec" role="group" aria-label=${label}>
     <span class="muted">${label}</span>${values.map((v, a) => html`<input key=${a} type="number" step="any" class="compact" aria-label=${`${label} ${"XYZ"[a]} (${unit})`}

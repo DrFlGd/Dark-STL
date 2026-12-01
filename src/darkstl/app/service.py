@@ -20,7 +20,6 @@ import subprocess
 import sys
 import threading
 import time
-import traceback
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -59,7 +58,61 @@ UNITS = {"mm": 1000.0, "m": 1.0, "cm": 100.0, "in": 39.3701}
 
 
 class AppError(Exception):
-    """A problem to show the user as it is (no traceback)."""
+    """A problem to show the user as it is (no traceback). ``kind`` and ``fix`` (see :func:`error_info`) let the
+    page offer the button that deals with it."""
+
+    def __init__(self, message: str = "", kind: str = "app", fix: dict | None = None):
+        super().__init__(message)
+        self.kind = kind
+        self.fix = fix
+
+
+# what the page offers for each thing a file may need (the page knows each action: web/ui/fixes.js)
+FIXES = {
+    "oodle": {"action": "oodle", "label": "Choose the Oodle DLL…"},
+    "usmap": {"action": "usmap", "label": "Add type mappings…"},
+    "aes_key": {"action": "aes", "label": "Add an AES key…"},
+    "file_list": {"action": "file_lists", "label": "Get file lists…"},
+}
+REPORT_FIX = {"action": "report", "label": "Save a problem report…"}
+
+
+def error_info(exc: BaseException) -> dict:
+    """What the page is told about a problem: ``error`` (the message, in words a user reads), ``kind`` (app,
+    format, needs_file, encrypted, damaged, unsupported, missing, internal), ``fix`` (the button that deals
+    with it, when there is one) and, for an error in Dark STL itself, ``ref`` (finds it in the log) and
+    ``detail`` (the exception, for a report). Internal errors are logged here with their traceback."""
+    from ..errors import classify
+
+    if isinstance(exc, AppError):
+        return {"error": str(exc), "kind": exc.kind, "fix": exc.fix}
+    if isinstance(exc, FormatError):
+        kind, need = classify(exc)
+        out = {"error": _sentence(str(exc)), "kind": kind, "fix": FIXES.get(need or "")}
+        if kind == "damaged" and "verify" not in out["error"].lower():
+            out["error"] += " The file may be damaged or not fully downloaded: verify the game's files, then Rescan."
+        return out
+    if isinstance(exc, FileNotFoundError):
+        return {"error": f"A file isn't there any more: {exc.filename or exc}. Was it moved, or the game updated? "
+                         "Rescan the game's folder.", "kind": "missing", "fix": None}
+    if isinstance(exc, PermissionError):
+        return {"error": f"Windows wouldn't let Dark STL open {exc.filename or 'a file'} (no permission). Is it "
+                         "open in another program?", "kind": "app", "fix": None}
+    ref = uuid.uuid4().hex[:4].upper()
+    detail = f"{type(exc).__name__}: {exc}".strip()
+    log.error("Internal error, ref %s: %s", ref, detail, exc_info=(type(exc), exc, exc.__traceback__))
+    return {"error": f"Something went wrong inside Dark STL (ref {ref}). This looks like a problem in Dark STL, not in "
+                     "your files: save a problem report and send it to get it fixed.",
+            "kind": "internal", "fix": REPORT_FIX, "ref": ref, "detail": detail[:500]}
+
+
+def _sentence(text: str) -> str:
+    """An importer's message as a sentence: capitalised, ending with a stop."""
+    text = text.strip()
+    if not text:
+        return "This file couldn't be read."
+    text = text[0].upper() + text[1:]
+    return text if text[-1] in ".!?)" else text + "."
 
 
 class Host:
@@ -113,6 +166,7 @@ class Job:
     message: str = ""
     result: Any = None
     error: str | None = None
+    error_info: dict | None = None  # error_info() of what went wrong
     started: float = field(default_factory=time.time)
     stoppable: bool = False
     stopping: bool = False
@@ -131,7 +185,8 @@ class Job:
 
     def as_json(self) -> dict:
         return {"id": self.id, "label": self.label, "state": self.state, "progress": round(self.progress, 4),
-                "message": self.message, "result": self.result, "error": self.error, "started": self.started,
+                "message": self.message, "result": self.result, "error": self.error, "error_info": self.error_info,
+                "started": self.started,
                 "stoppable": self.stoppable and self.state == "running", "stopping": self.stopping}
 
 
@@ -160,11 +215,12 @@ class Jobs:
                 job.state = "done"
             except Stopped:
                 job.error, job.state = "Stopped", "stopped"
-            except AppError as exc:
-                job.error, job.state = str(exc), "failed"
             except Exception as exc:  # noqa: BLE001 - reported to the page
-                traceback.print_exc()
-                job.error, job.state = f"{type(exc).__name__}: {exc}", "failed"
+                job.error_info = error_info(exc)
+                job.error, job.state = job.error_info["error"], "failed"
+                log.info("Job %r failed after %.1f s: %s", label, time.time() - job.started, job.error)
+            else:
+                log.info("Job %r done in %.1f s", label, time.time() - job.started)
             finally:
                 job.finished.set()
 
@@ -462,7 +518,9 @@ class Service(OrganiseCommands, QueueCommands):
 
         set_cache_folder(Path(cache) / "scans")  # the texture index of each game folder, so rescans are quick
         self.sessions: OrderedDict[str, Session] = OrderedDict()
-        self.opened: dict[str, Path] = {}  # model files opened on their own, by id
+        self.opened: dict[str, Path] = {}  # model files opened on their own, by id (kept in the settings)
+        self.opened_game: dict[str, str] = {}  # the game each of those is from, when its folders tell
+        self._restore_opened()
         self.lock = threading.RLock()
         self.scanning = 0
         self.textures_png: OrderedDict[tuple, bytes] = OrderedDict()
@@ -504,6 +562,12 @@ class Service(OrganiseCommands, QueueCommands):
 
     # ------------------------------------------------------------ the app
 
+    start_file: str | None = None  # a model file the app was started with (engine.py), opened by the page once
+
+    def _take_start_file(self) -> str | None:
+        path, self.start_file = self.start_file, None
+        return path
+
     def cmd_app_info(self, args: dict) -> dict:
         from ..geometry.remesh import acvd_available
 
@@ -516,6 +580,7 @@ class Service(OrganiseCommands, QueueCommands):
                         {"id": "isotropic", "label": "Isotropic remesh (exact count, uniform triangles)",
                          "available": acvd_available(), "missing": "needs pyacvd"}],
             "open_patterns": _dialog_patterns(),
+            "start_file": self._take_start_file(),
             "fast_solver": _importable("pyamg"),
             "ai_runtime": _importable("onnxruntime"),
             "first_run": not self.config.game_folders,
@@ -737,13 +802,59 @@ class Service(OrganiseCommands, QueueCommands):
         return self.cmd_ai_models({})
 
     def cmd_open_path(self, args: dict) -> dict:
+        """Show a file or folder in the file manager. A model read from inside a game's archives (a path below a
+        game folder that no file is at) shows the nearest folder or archive there is: ``inside`` says so."""
         path = str(args.get("path") or "")
-        if path and not Path(path).exists() and Path(path).parent.is_file():
-            path = str(Path(path).parent)  # a model inside a game archive: show the archive
+        if path and not Path(path).exists():
+            with self.lock:
+                roots = list(self.library.roots)
+            p = Path(path)
+            if any(r == p or r in p.parents for r in roots) or p.parent.is_file():
+                q = p.parent
+                while not q.exists() and q != q.parent:
+                    q = q.parent
+                if q.exists():
+                    self.host.open_path(str(q))
+                    return {"shown": str(q), "inside": True}
         if not path or not Path(path).exists():
-            raise AppError(f"{path or 'That file'} isn't there any more.")
+            raise AppError(f"{path or 'That file'} isn't there any more. Was it moved, or the game updated? Rescan its "
+                           "folder to list what's there now.", kind="missing")
         self.host.open_path(path)
         return {}
+
+    # ------------------------------------------------------------ diagnostics
+
+    def cmd_diagnostics(self, args: dict) -> dict:
+        """The app, this computer and the library as text (About > Diagnostics), the log's last lines and where
+        the logs are."""
+        from . import logs, report
+
+        return {"text": report.diagnostics(self), "log": logs.tail(int(args.get("lines") or 200)),
+                "log_folder": str(logs.folder())}
+
+    def cmd_report_save(self, args: dict) -> dict:
+        """A problem report zip in the export folder: diagnostics, logs, the page's Activity (``activity``), each
+        game folder's layout (``folders``: only those). ``about``: what the user was doing."""
+        from . import report
+
+        folders = [str(f) for f in args.get("folders") or []] or None
+        activity = args.get("activity") if isinstance(args.get("activity"), list) else None
+        try:
+            path = report.save(self, str(args.get("about") or ""), activity, folders)
+        except OSError as exc:
+            raise AppError(f"The report couldn't be saved in {self.config.export_folder} ({exc}). Choose another "
+                           "export folder in Settings.") from exc
+        log.info("Problem report saved: %s", path)
+        return {"path": str(path), "name": path.name}
+
+    def cmd_logs_open(self, args: dict) -> dict:
+        """Show the logs' folder."""
+        from . import logs
+
+        where = logs.folder()
+        where.mkdir(parents=True, exist_ok=True)
+        self.host.open_path(str(where))
+        return {"path": str(where)}
 
     def cmd_painter_target(self, args: dict) -> dict:
         """The program and file for Open in Model Painter: Model Painter where Settings says (or where it's
@@ -902,14 +1013,34 @@ class Service(OrganiseCommands, QueueCommands):
         found = collect.collections_in(path) if path.is_dir() else []
         own = next((data for p, data in found if p == path), None)  # a game's folder of collected files
         game = own["game"] if own else detect_game(path) if path.is_dir() and not found else None
+        below = []
+        if path.is_dir() and not found and not outer and not own:  # a folder of several games (steamapps\common)
+            from ..installs import games_below
+
+            below = games_below(path, detect_game, skip=roots)
+            if len({b["game"] for b in below}) < 2 and not (len(below) == 1 and not game):
+                below = []  # one game's own folders (chr, parts...), not several games
+        if below and len(below) > 1:
+            game = None  # several games, whatever the first one's files make the whole folder look like
         unreal = None
-        if path.is_dir() and not found and not game and not outer:  # an Unreal game no profile names
+        if path.is_dir() and not found and not game and not outer and len(below) < 2:  # an Unreal game no profile names
             from ..importers.unreal.catalog import probe
             try:
                 unreal = probe(path)
             except OSError:
                 unreal = None
+        chosen = str(args.get("game") or "").strip()
+        from ..installs import EXPECTED
+
+        mismatch = None
+        if chosen and path.is_dir() and not found and len(below) < 2 and chosen != game:
+            if game:
+                mismatch = f"This folder looks like {game}, not {chosen}."
+            elif chosen in EXPECTED and not (len(below) == 1 and below[0]["game"] == chosen):
+                mismatch = (f"This doesn't look like {chosen}'s folder: Dark STL expected {EXPECTED[chosen]}. "
+                            "Check the folder, or add it anyway if it holds files you extracted.")
         return {"path": str(path), "exists": path.is_dir(), "game": game, "unreal": unreal,
+                "below": below, "mismatch": mismatch, "expected": EXPECTED.get(chosen or game or ""),
                 "games": known_games(), "added": path in roots, "inside": str(outer) if outer else None,
                 "inside_game": roots.get(outer) if outer else None, "contains": [str(p) for p in inner],
                 "collection": _collection_json(path, own) if own else None,
@@ -937,6 +1068,9 @@ class Service(OrganiseCommands, QueueCommands):
             if not todo:
                 raise AppError("Every game in that folder is in the library already.")
             return {"job": self._scan(todo, None, f"Reading collected files in {path.name}").id}
+        if args.get("split") and len(check["below"]) > 1:  # several games: each its own
+            todo = [(Path(b["path"]), b["game"]) for b in check["below"]]
+            return {"job": self._scan(todo, None, f"Scanning {len(todo)} games in {path.name}").id}
         game = str(args.get("game") or check["game"] or path.name).strip()
         if check.get("unreal") and not check["game"]:
             self._add_unreal_profile(game, check["unreal"])
@@ -1224,7 +1358,8 @@ class Service(OrganiseCommands, QueueCommands):
                 e = self._entry(str(model_id))
                 if e is None and str(model_id) in self.opened:
                     p = self.opened[str(model_id)]
-                    e = CatalogEntry(str(args.get("game") or detect_game(p.parent) or "Other models"), "Models", "",
+                    e = CatalogEntry(str(args.get("game") or self.opened_game.get(str(model_id)) or detect_game(p.parent)
+                                         or "Other models"), "Models", "",
                                      file_stem(p.name), p.name, p, importer_for(p).key, packed=True)
                 if e is not None:
                     entries.append(e)
@@ -1883,7 +2018,7 @@ class Service(OrganiseCommands, QueueCommands):
         kinds = [str(k) for k in args.get("kinds") or [] if k]
         tags = [t.lower() for t in (str(x).strip() for x in args.get("tags") or []) if t]
         tri_min, tri_max = _number(args.get("tri_min")), _number(args.get("tri_max"))
-        flags = {k: _flag(args.get(k)) for k in ("animated", "textured", "collected", "starred")}
+        flags = {k: _flag(args.get(k)) for k in ("animated", "textured", "collected", "starred", "broken")}
         missing = None
         if args.get("collection"):  # a collection's models, in its order
             members, missing = self._collection_items(str(args["collection"]))
@@ -1910,6 +2045,8 @@ class Service(OrganiseCommands, QueueCommands):
                 if flags["animated"] is not None and (st is None or "animated" not in st or st["animated"] != flags["animated"]):
                     return False
                 if flags["textured"] is not None and (st is None or "textures" not in st or (st["textures"] > 0) != flags["textured"]):
+                    return False
+                if flags["broken"] is not None and bool((st or {}).get("error")) != flags["broken"]:
                     return False
                 if tri_min is not None or tri_max is not None:
                     t = (st or {}).get("triangles")
@@ -1999,11 +2136,41 @@ class Service(OrganiseCommands, QueueCommands):
         return out
 
     def cmd_models_get(self, args: dict) -> dict:
-        """The library models ``ids`` (the ones still there, in that order): for the Home page's Recent row."""
+        """The library models ``ids`` (the ones still there, in that order), and model files opened on their own:
+        for the Home page's Recent row."""
         with self.lock:
             collected = self._collected_roots()
-            found = [self.library.find(str(i)) for i in args.get("ids") or []]
-            return {"items": [self._entry_json(e, collected) for e in found if e is not None]}
+            items = []
+            for i in args.get("ids") or []:
+                e = self.library.find(str(i))
+                if e is not None:
+                    items.append(self._entry_json(e, collected))
+                elif str(i) in self.opened and self.opened[str(i)].is_file():
+                    items.append(self._opened_json(str(i)))
+            return {"items": items}
+
+    def _opened_json(self, model_id: str) -> dict:
+        """A model file opened on its own, as the page shows a model."""
+        path = self.opened[model_id]
+        game = self.opened_game.get(model_id)
+        return {"id": model_id, "label": path.name, "stem": path.stem, "game": game or "Opened files",
+                "category": "Models", "group": None, "packed": False, "lod": False, "importer": "", "file": str(path),
+                "name": path.name, "opened": True, "game_known": bool(game)}
+
+    def cmd_opened_list(self, args: dict) -> dict:
+        """The model files opened on their own (newest first) that are still there."""
+        with self.lock:
+            ids = [path_id(Path(str(o.get("path")))) for o in self.config.opened]
+            return {"items": [self._opened_json(i) for i in ids if i in self.opened and self.opened[i].is_file()]}
+
+    def cmd_opened_forget(self, args: dict) -> dict:
+        """Take model files off the opened list (``ids``; all without)."""
+        ids = {str(i) for i in args.get("ids") or []}
+        with self.lock:
+            keep = [o for o in self.config.opened if ids and path_id(Path(str(o.get("path")))) not in ids]
+            self.config.opened = keep
+            self.config.save()
+        return {}
 
     def cmd_model_entry(self, args: dict) -> dict:
         entry = self._entry(str(args.get("id") or ""))
@@ -2011,8 +2178,8 @@ class Service(OrganiseCommands, QueueCommands):
             path = self.opened.get(str(args.get("id") or ""))
             if path is None:
                 raise AppError("That model isn't in the library any more.")
-            return {"id": path_id(path), "label": path.name, "stem": path.stem, "game": None, "category": None,
-                    "group": None, "packed": True, "lod": False, "importer": "", "file": str(path), "name": path.name}
+            return {**self._opened_json(str(args.get("id") or "")), "game": self.opened_game.get(str(args.get("id") or "")),
+                    "category": None}
         return self._entry_json(entry)
 
     def _entry(self, entry_id: str) -> CatalogEntry | None:
@@ -2021,17 +2188,64 @@ class Service(OrganiseCommands, QueueCommands):
 
     # ------------------------------------------------------------ models
 
+    def _restore_opened(self) -> None:
+        """The model files opened on their own before (kept in the settings), so Recent still opens them."""
+        for o in reversed(self.config.opened):
+            p = Path(str(o.get("path")))
+            self.opened[path_id(p)] = p
+            if o.get("game"):
+                self.opened_game[path_id(p)] = str(o["game"])
+
+    def _remember_opened(self, path: Path, game: str | None) -> None:
+        from .config import OPENED
+
+        model_id = path_id(path)
+        self.opened[model_id] = path
+        if game:
+            self.opened_game[model_id] = game
+        rest = [o for o in self.config.opened if Path(str(o.get("path"))) != path]
+        self.config.opened = ([{"path": str(path), "game": game or ""}] + rest)[:OPENED]
+        try:
+            self.config.save()
+        except OSError:
+            log.warning("Couldn't save the opened files list", exc_info=True)
+
+    def _file_game(self, path: Path) -> str | None:
+        """The game a model file opened on its own comes from: a library folder it's in, or the first folder above
+        it an importer recognises (four levels up at most)."""
+        with self.lock:
+            for root, game in self.library.roots.items():
+                if root == path or root in path.parents:
+                    return game
+        for folder in list(path.parents)[:4]:
+            try:
+                game = detect_game(folder)
+            except Exception:  # noqa: BLE001 - a folder that can't be read tells nothing
+                game = None
+            if game:
+                return game
+        return None
+
     def cmd_model_open(self, args: dict) -> dict:
-        """Open a library model (``id``) or any model file (``path``); ``variant`` picks a model inside it."""
+        """Open a library model (``id``) or any model file (``path``); ``variant`` picks a model inside it. A file
+        that's listed in the library opens as that library model (with its names, textures and related models);
+        any other is remembered (Recent) with the game its folders tell."""
         from ..importers import open_model
 
         entry = None
         if args.get("path"):
-            path = Path(str(args["path"]))
+            path = Path(os.path.abspath(os.path.expanduser(str(args["path"]).strip().strip('"'))))
             if not path.is_file():
-                raise AppError(f"There is no file at {path}")
-            model_id = path_id(path)
-            self.opened[model_id] = path
+                raise AppError(f"There is no file at {path}. Check the path, or choose the file with Browse.",
+                               kind="missing")
+            with self.lock:
+                listed = [e for e in self.library.with_path(path) if e.config is None]
+            if listed:
+                entry = listed[0]
+                model_id = entry.id
+            else:
+                model_id = path_id(path)
+                self._remember_opened(path, self._file_game(path))
         else:
             model_id = str(args.get("id") or "")
             entry = self._entry(model_id)
@@ -2085,6 +2299,7 @@ class Service(OrganiseCommands, QueueCommands):
             except Exception:  # noqa: BLE001 - only the stats lost
                 log.debug("stats of %s", entry.path, exc_info=True)
         out.update({"sid": sid, "id": model_id, "entry": self._entry_json(entry) if entry else None,
+                    "opened_game": self.opened_game.get(model_id) if entry is None else None,
                     "enhanced": self._result_json(session) if session.result is not None else None,
                     "configurable_as": self._configurable_as(path) if config is None else [],
                     "assigned": self._assigned_json(session)})
@@ -3561,9 +3776,13 @@ class Service(OrganiseCommands, QueueCommands):
 
 
 def _problem_text(exc: BaseException) -> str:
-    """What went wrong, in one line, for the game's Problems list."""
-    text = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
-    return (text if isinstance(exc, (AppError, FormatError, OSError)) else f"{type(exc).__name__}: {text}")[:300]
+    """What went wrong, in one line, for the game's Problems list (an error in Dark STL itself with what it was,
+    for a report)."""
+    if not isinstance(exc, (AppError, FormatError, OSError)):
+        text = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
+        return f"Dark STL couldn't read it (a problem in Dark STL: {type(exc).__name__}{': ' + text if text else ''})"[:300]
+    info = error_info(exc)
+    return info["error"].strip().splitlines()[0][:300]
 
 
 def _collection_json(path: Path, data: dict) -> dict:

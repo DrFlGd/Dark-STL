@@ -1371,13 +1371,16 @@ Each release's notes are in [releases/](releases/).
 | 0.56 | StarCraft II, straight from its CASC storage (Phase 9) |
 | 0.57 | Fallout 3, New Vegas, Fallout 4 and Skyrim, straight from the installed games (Phase 10) |
 | 0.58 | Installed games found and suggested when adding a game folder |
+| 0.59 | Errors that say what to do and offer the fix, Activity, the log and problem reports, folders of several games or the wrong game, a page for a model that won't open, single model files opened on their own (Phase 11) |
 
 ### Where things stand (2026-11-09)
 
 - **Done:** Finish, Cut and the painted 3MF moved to Model Painter in 0.55.0 (Phase 8); StarCraft II
   in 0.56.0 (Phase 9, synthetic files only); Fallout 3, New Vegas, Fallout 4 and Skyrim in 0.57.0
   (Phase 10, synthetic files only).
-- **Next:** in-game names for the RE Engine games.
+- **Next:** the December 2026 review's waves (Phase 11): 0.59.0 errors and feedback, 0.60.0 opening
+  one model from a game and Export STL from anywhere, 0.61.0 checking a game and polish. Then in-game
+  names for the RE Engine games.
 - **Waiting on Jerred:** DOOM (2016) and DOOM VFR need sample files from the game; the mobile and
   console versions of GTA wait for his go-ahead; the checks on his own installs in Phase 1 (Cyberpunk
   2077, Returnal's first-person models, Grand Theft Auto, the DOOM games, StarCraft II, the Bethesda games, the RE Engine games) and
@@ -1558,6 +1561,22 @@ The plan is in Reading id Tech 6/7/8 files above.
 - [ ] DOOM (2016) and DOOM VFR: their `.index`/`.resources`/`.patch` and the older layouts, from
       Jerred's samples (the next free version once they arrive)
 - [ ] Check each on Jerred's installs
+
+### Phase 11: the December 2026 review
+
+Jerred asked on 2026-12-01 for a review of the app's UI, feedback and errors, and a design for opening
+one model of a game; the review proposed three waves and he asked for them to be built and released.
+
+- [x] 0.59.0: error kinds with their fix (`errors.classify`, `service.error_info`), red error toasts
+      kept in Activity, a page for a model that won't open and the *Can't be read* filter, the run log,
+      crash log, About > Diagnostics and problem reports, folders of several games split into each,
+      the wrong game said, a folder with no models kept in the dialog, single model files opened on
+      their own (Ctrl+O, drag and drop, start-up argument) and remembered with their game
+- [ ] 0.60.0: Open from a game (one model unpacked without scanning the game), Export STL from the
+      card menu, details and queue with presets, each importer's diagnose ladder and folder report,
+      the game setup card, honest progress, jobs reattached after a reload, Add folder in the background
+- [ ] 0.61.0: Check this game, the engine restarted after a crash, model page keys, update check,
+      fast find, accessibility, reduced motion and number formatting
 
 ### Phase 10: Bethesda games
 

@@ -9,7 +9,7 @@ import { useStore } from "../lib/store.js";
 import { ui } from "./state.js";
 import { routeHash, placeRoute } from "./context.js";
 import { Icon } from "./icons.js";
-import { api, info, plural, toast, pickFolder, showInFolder } from "./api.js";
+import { api, info, plural, toast, pickFolder, showInFolder, showError } from "./api.js";
 import { Thumb } from "./thumbs.js";
 import { rescanFolder, removeFolder, unpackFolder, UNPACK_HINT, modelFilesItem, redrawPreviews } from "./games.js";
 
@@ -32,7 +32,7 @@ export async function findTextures(models) {
     if (!s.texture_dirs.includes(path)) await api("settings_set", { texture_dirs: [...s.texture_dirs, path] });
     if (models.length) await redrawPreviews({ ids: models.map((m) => m.id) }, plural(models.length, "preview"));
     toast(`Added ${path} to the texture folders: models open with it from now on.`, 6000);
-  } catch (e) { toast(msg(e)); }
+  } catch (e) { showError(e); }
 }
 
 /** Choose texture…: the model's Textures tab, where each material's maps can be picked by name. */

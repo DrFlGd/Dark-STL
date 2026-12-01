@@ -9,7 +9,8 @@ import { useStore } from "../lib/store.js";
 import { ui } from "./state.js";
 import { routeHash, placeRoute } from "./context.js";
 import { Icon } from "./icons.js";
-import { api, binUrl, info, followJob, loadOverview, pickFolder, showInFolder, stopJob, toast, plural, bytesText } from "./api.js";
+import { api, binUrl, info, followJob, loadOverview, pickFolder, showInFolder, stopJob, toast, plural, bytesText, showError } from "./api.js";
+import { FixButton, noteFix, saveReport } from "./fixes.js";
 import { CollectionAdd, CollectionName, TagDialog } from "./organise.js";
 
 export const close = () => ui.set({ dialog: null });
@@ -62,8 +63,8 @@ function GamePicker({ value, onChange, id }) {
   </div>`;
 }
 
-function AddFolder({ game: forGame, collected = false }) {
-  const [path, setPath] = useState("");
+function AddFolder({ game: forGame, path: startPath = "", collected = false }) {
+  const [path, setPath] = useState(startPath || "");
   const [useHere, setUseHere] = useState(null); // collect new files into the folder added (null: not asked yet)
   const [check, setCheck] = useState(null);
   const [game, setGame] = useState(forGame || "");
@@ -89,31 +90,35 @@ function AddFolder({ game: forGame, collected = false }) {
     setError(null);
     if (!p.trim()) { setCheck(null); return; }
     try {
-      const c = await api("folder_check", { path: p });
+      const c = await api("folder_check", { path: p, game: touched ? game : undefined });
       setCheck(c);
       if ((!touched || c.collection) && c.game) setGame(c.game);
       else if (!touched && !c.game && c.unreal?.name) setGame(c.unreal.name); // an Unreal game Dark STL has no profile for
       if (c.collection || c.collections.length) setUseHere(!c.library_has_files); // the first collection added: collect into it
     } catch (e) { setError(String(e.message || e)); }
   };
-  useEffect(() => { const t = setTimeout(() => look(path), 350); return () => clearTimeout(t); }, [path]);
+  useEffect(() => { const t = setTimeout(() => look(path), 350); return () => clearTimeout(t); }, [path, touched ? game : ""]);
   const browse = async () => {
     const p = await pickFolder(collected ? "Choose the folder of collected files" : "Choose the game's folder", path || undefined);
     if (p) setPath(p);
   };
+  const [empty, setEmpty] = useState(null); // the scan found nothing: { path, game, notes }
+  const split = (check?.below?.length || 0) > 1; // several games in the folder: each added as its own
   const submit = async () => {
     if (!check?.exists) { setError(path.trim() ? "There's no folder there." : "Choose a folder first."); return; }
     const several = check.collections.length > 0;
     const name = (game || check.game || "").trim();
-    if (!name && !several) { setError("Choose which game these files are from."); return; }
-    setBusy(true); setError(null);
+    if (!name && !several && !split) { setError("Choose which game these files are from."); return; }
+    setBusy(true); setError(null); setEmpty(null);
     try {
-      const { job } = await api("folder_add", { path: check.path, game: several ? null : name, library: !!(useHere && (check.collection || several)) });
+      const { job } = await api("folder_add", { path: check.path, game: several || split ? null : name, split: split || undefined,
+        library: !!(useHere && (check.collection || several)) });
       loadOverview();
       const r = await followJob(job, `Scanning ${check.path.split(/[\\/]/).filter(Boolean).pop()}`, (j) => setProgress(j.message || ""));
       await loadOverview();
+      if (r.packed) { location.hash = routeHash(placeRoute(r.game)); ui.set({ dialog: { type: "unpack", path: r.path, game: r.packed.game, added: r.count } }); return; }
+      if (!r.count) { setBusy(false); setProgress(""); setEmpty({ path: r.path, game: r.game, notes: r.notes || [] }); return; }
       location.hash = routeHash(placeRoute(r.game));
-      if (r.packed) { ui.set({ dialog: { type: "unpack", path: r.path, game: r.packed.game, added: r.count } }); return; }
       close();
       toast(r.games.length > 1 ? `Found ${plural(r.count, "model")} for ${r.games.join(", ")}` : `Found ${plural(r.count, "model")} for ${r.game}`);
     } catch (e) {
@@ -121,11 +126,12 @@ function AddFolder({ game: forGame, collected = false }) {
       setError(String(e.message || e));
     }
   };
+  if (empty) return html`<${EmptyFolder} ...${empty} again=${() => { setEmpty(null); setPath(""); }} />`;
   const dialogs = info().dialogs;
   const several = check?.collections?.length > 0;
   const ours = check?.collection || several;
   const where = check?.collection_root || "";
-  return html`<${Dialog} title=${collected ? "Add collected files" : "Add a game folder"} id="add-folder-dialog" onSubmit=${submit} busy=${busy} error=${error} submitLabel=${busy ? "Scanning…" : several ? `Add ${plural(check.collections.length, "game")}` : "Add folder"}>
+  return html`<${Dialog} title=${collected ? "Add collected files" : "Add a game folder"} id="add-folder-dialog" onSubmit=${submit} busy=${busy} error=${error} submitLabel=${busy ? "Scanning…" : several ? `Add ${plural(check.collections.length, "game")}` : split ? `Add ${plural(check.below.length, "game")}` : "Add folder"}>
     ${collected ? html`<p class="muted">Choose the folder Dark STL collected models into (Settings, App library), or one game's folder inside it.
       The models are listed from there, so the games themselves don't need to be installed.</p>`
     : html`<p class="muted">Choose the game's install folder, any folder of model files you extracted from it,
@@ -138,6 +144,11 @@ function AddFolder({ game: forGame, collected = false }) {
         ${dialogs ? html`<button type="button" class="ghost" id="folder-browse" onClick=${browse} disabled=${busy}>${Icon.folder(14)} Browse…</button>` : null}</div>
       ${check && !check.exists ? html`<small class="danger-text" id="folder-missing">There's no folder at ${check.path}</small>` : null}
       ${check?.inside ? html`<small class="warn-text">This folder is already in the library as part of ${check.inside_game} (${check.inside}).</small>` : null}
+      ${split ? html`<div class="folder-below" id="folder-several"><small>This folder holds ${plural(check.below.length, "game")}. Each is added as its own game:</small>
+        <ul class="ls-list">${check.below.map((b) => html`<li key=${b.path}><strong>${b.game}</strong> <small class="muted note-path">${b.path}</small></li>`)}</ul></div>` : null}
+      ${check?.below?.length === 1 ? html`<small class="warn-text" id="folder-inside-one">${check.below[0].game}'s folder is inside this one: ${check.below[0].path}
+        <button type="button" class="link-btn" id="folder-use-inner" onClick=${() => { setPath(check.below[0].path); setGame(check.below[0].game); setTouched(true); }}>Use that folder</button></small>` : null}
+      ${check?.mismatch ? html`<small class="warn-text" id="folder-mismatch">${check.mismatch}</small>` : null}
       ${check?.added ? html`<small class="muted">This folder is already in the library; adding it again rescans it.</small>` : null}
       ${check?.contains?.length ? html`<small class="muted">It holds ${plural(check.contains.length, "folder")} already in the library; they become part of this one.</small>` : null}
     </div>
@@ -178,6 +189,26 @@ function Installs({ installs, path, busy, onPick }) {
     ${fresh.length < installs.length ? html`<button type="button" class="link-btn" id="folder-installs-all" onClick=${() => setAll(!all)}>
       ${all ? "Hide the ones in the library" : `Also show ${installs.length - fresh.length} already in the library`}</button>` : null}
   </div>`;
+}
+
+/** The scan found no models: say so plainly (not as a success), with what the folder's notes say and what can be done:
+ *  choose another folder (this one is taken off the list), keep it, or save a report of what's in it. */
+function EmptyFolder({ path, game, notes, again }) {
+  const [busy, setBusy] = useState(false);
+  const removeAnd = async (then) => {
+    setBusy(true);
+    try { await api("folder_remove", { path }); await loadOverview(); } catch (e) { showError(e); }
+    setBusy(false);
+    then();
+  };
+  return html`<${Dialog} title="No models found" id="folder-empty-dialog" onSubmit=${() => removeAnd(again)} busy=${busy} submitLabel="Choose another folder"
+      cancelLabel="Keep it anyway" onCancel=${() => { close(); location.hash = routeHash(placeRoute(game)); }}>
+    <p id="folder-empty-what"><span class="muted">Added as ${game}:</span> <span class="note-path">${path}</span></p>
+    ${notes.length ? html`<ul class="ls-list" id="folder-empty-notes">${notes.map((n, i) => html`<li key=${i}><span class="warn-text">${n}</span>
+      <${FixButton} fix=${noteFix(n)} after=${() => api("folder_rescan", { path }).then(loadOverview).catch(showError)} /></li>`)}</ul>` : null}
+    <p class="muted">Choosing another folder takes this one off the list. Keep it if you'll add files to it later. A folder report says what's in it (names and sizes only) and what Dark STL saw, to send for a look.</p>
+    <div><button type="button" class="ghost compact" id="folder-empty-report" onClick=${() => saveReport(`No models found in ${path} for ${game}`, [path])}>Save a folder report…</button></div>
+  <//>`;
 }
 
 function ChangeGame({ path, game: current }) {
@@ -222,7 +253,9 @@ function OpenFile() {
     } catch (e) { setBusy(false); setError(String(e.message || e)); }
   };
   return html`<${Dialog} title="Open a model file" id="open-file-dialog" onSubmit=${submit} busy=${busy} error=${error} submitLabel=${busy ? "Opening…" : "Open"}>
-    <p class="muted">A .partsbnd, .chrbnd, .objbnd or .flver file (also inside .dcx), or a model another tool exported: .gltf, .glb, .fbx, .psk, .pskx or .obj. It opens on its own page; its folder isn't added to the library.</p>
+    <p class="muted">One model file, opened on its own page without adding its folder to the library. When it's inside a game's folder, it opens with that game's
+      names and textures (inside a folder already in the library, as that library model). You can also drop a file on the window, or open one with Ctrl+O.</p>
+    <details class="open-formats"><summary class="muted">Which files</summary><p class="muted">${(info().open_patterns || []).filter((p) => !p.startsWith("All files")).join(" · ")}</p></details>
     <div class="field-block"><label class="field-label" for="file-path">File</label>
       <div class="field-row"><input type="text" id="file-path" placeholder=${dialogs ? "Choose with Browse…, or paste a path" : "Paste the file's path"}
         value=${path} onInput=${(e) => setPath(e.target.value)} disabled=${busy} />
@@ -814,7 +847,7 @@ function Attach({ sid, game, model: base, items = [], bones = [], sockets = [] }
 export function Dialogs() {
   const dialog = useStore(ui, (s) => s.dialog);
   if (!dialog) return null;
-  if (dialog.type === "add-folder") return html`<${AddFolder} game=${dialog.game} collected=${!!dialog.collected} />`;
+  if (dialog.type === "add-folder") return html`<${AddFolder} game=${dialog.game} path=${dialog.path} collected=${!!dialog.collected} />`;
   if (dialog.type === "change-game") return html`<${ChangeGame} key=${dialog.path} path=${dialog.path} game=${dialog.game} />`;
   if (dialog.type === "open-file") return html`<${OpenFile} />`;
   if (dialog.type === "confirm") return html`<${ConfirmDialog} ...${dialog} />`;

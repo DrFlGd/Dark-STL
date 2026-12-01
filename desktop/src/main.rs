@@ -107,7 +107,17 @@ impl Engine {
                 Answer::Bytes(body, head["type"].as_str().unwrap_or("application/octet-stream").into())
             } else if let Some(error) = head.get("error") {
                 let status = head.get("status").and_then(Value::as_u64).unwrap_or(500) as u16;
-                Answer::Error(status, error.as_str().unwrap_or("It didn't work.").into())
+                // an error with its kind (and the button that deals with it) goes to the page whole, as JSON
+                // (platform-desktop.js reads it back); one without, as its words
+                let text = if head.get("kind").is_some() {
+                    let mut e = head.as_object().cloned().unwrap_or_default();
+                    e.remove("id");
+                    e.remove("status");
+                    Value::Object(e).to_string()
+                } else {
+                    error.as_str().unwrap_or("It didn't work.").to_string()
+                };
+                Answer::Error(status, text)
             } else {
                 Answer::Json(head.get("result").cloned().unwrap_or(Value::Null))
             };
@@ -131,7 +141,21 @@ impl Engine {
     }
 }
 
-/// Where the engine's messages go: darkstl.log beside the engine's cache (app/config.py's cache_dir).
+/// An error's words: an error sent whole (JSON, see read_answers) gives its "error".
+fn error_words(e: &str) -> String {
+    if e.starts_with('{') {
+        if let Ok(v) = serde_json::from_str::<Value>(e) {
+            if let Some(text) = v.get("error").and_then(Value::as_str) {
+                return text.to_string();
+            }
+        }
+    }
+    e.to_string()
+}
+
+/// Where the engine's messages go: darkstl.log beside the engine's cache (app/config.py's cache_dir). The last
+/// run's is kept as darkstl.previous.log, so a crash can still be reported after starting again (the engine
+/// keeps its own log with times in logs/, see app/logs.py).
 fn log_file() -> Stdio {
     let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let home = || env("USERPROFILE").or_else(|| env("HOME")).unwrap_or_default();
@@ -145,6 +169,7 @@ fn log_file() -> Stdio {
         env("XDG_CACHE_HOME").unwrap_or_else(|| home().join(".cache")).join("darkstl")
     };
     let _ = std::fs::create_dir_all(&cache);
+    let _ = std::fs::rename(cache.join("darkstl.log"), cache.join("darkstl.previous.log"));
     File::create(cache.join("darkstl.log")).map(Stdio::from).unwrap_or_else(|_| Stdio::null())
 }
 
@@ -240,7 +265,7 @@ fn engine_protocol(engine: Arc<Engine>, uri: String) -> impl std::future::Future
             url.iter().flat_map(|u| u.query_pairs()).map(|(k, v)| (k.into_owned(), Value::String(v.into_owned()))).collect();
         let (status, ctype, body) = match engine.call(&cmd, Value::Object(args), true).await {
             Answer::Bytes(b, t) => (200, t, b),
-            Answer::Error(s, e) => (s, "text/plain; charset=utf-8".into(), e.into_bytes()),
+            Answer::Error(s, e) => (s, "text/plain; charset=utf-8".into(), error_words(&e).into_bytes()),
             Answer::Json(_) => (500, "text/plain".into(), b"Not bytes".to_vec()),
         };
         // a preview drawn already may be kept; an empty answer (not drawn yet) may not

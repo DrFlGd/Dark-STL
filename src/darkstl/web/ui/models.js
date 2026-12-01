@@ -19,6 +19,8 @@ export const openModel = (m) => { location.hash = routeHash(`model:${m.id}`); };
 
 export function modelMenu(m) {
   return [
+    ...(m.stats?.error ? [{ id: "why", label: "Why can't this open?", sub: m.stats.error.slice(0, 80), icon: "info", run: () => openModel(m) },
+      modelFilesItem(m), { sep: true }] : []),
     { id: "open", label: "Open", icon: "eye", key: "Enter", run: () => openModel(m) },
     ...(m.configurable ? [] : [{ id: "arrange", label: "Rename or move…", sub: "a name or a folder of your own", icon: "edit", run: () => arrangeModel(m) },
       { id: "combine", label: "Combine with other models…", sub: "face, body and hair as one model", icon: "box", run: () => combineModels(m) }]),
@@ -111,10 +113,17 @@ function cardEvents(m, { onPick, onMenu, dragIds, onDrop }) {
   };
 }
 
+/** A badge on a model that couldn't be read (found when its preview was drawn or it was opened), with why. */
+function Broken({ m }) {
+  if (!m.stats?.error) return null;
+  return html`<span class="card-broken-badge" title=${`Can't be read: ${m.stats.error}`} aria-label="Can't be read">!</span>`;
+}
+
 export function Card({ m, selected, where, onPick, onMenu, dragIds, onDrop, game }) {
   const stats = statsLine(m.stats);
-  return html`<div class="card" role="option" tabindex="0" data-model=${m.id} aria-selected=${selected ? "true" : "false"} ...${cardEvents(m, { onPick, onMenu, dragIds, onDrop })}>
-    <${Thumb} id=${m.id} category=${m.category} turn=${true} />
+  const broken = !!m.stats?.error;
+  return html`<div class=${`card${broken ? " card-broken" : ""}`} role="option" tabindex="0" data-model=${m.id} aria-selected=${selected ? "true" : "false"} ...${cardEvents(m, { onPick, onMenu, dragIds, onDrop })}>
+    <${Thumb} id=${m.id} category=${m.category} turn=${true} /><${Broken} m=${m} />
     <span class="card-name" title=${m.game_name && m.game_name !== m.label ? `${m.label} (in the game: ${m.game_name})` : m.label}>${m.label}</span>
     <span class="card-meta"><span class="card-file" title=${m.name}>${fileShown(m)}</span>
       ${stats ? html`<span class="card-stats" title=${statsTitle(m.stats)}>${stats}</span>` : null}

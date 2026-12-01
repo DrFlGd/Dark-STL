@@ -1,6 +1,8 @@
-// About: what Dark STL does, the games and files it reads, and what it's built on.
-import { html } from "../lib/html.js";
-import { info } from "./api.js";
+// About: what Dark STL does, the games and files it reads, what it's built on, and its diagnostics (what to send
+// when something goes wrong: Copy diagnostics, the log, Save a problem report).
+import { html, useState, useEffect } from "../lib/html.js";
+import { api, info, toast, showError } from "./api.js";
+import { saveReport } from "./fixes.js";
 import { CommandBar } from "./layout.js";
 
 const link = (href, text) => html`<a href=${href} target="_blank" rel="noopener noreferrer">${text}</a>`;
@@ -37,6 +39,7 @@ export function About() {
         Each game is read by its own importer, so more games can be added; generating and exporting work the same for all of them.</p>
       <p class="muted">Dark STL needs your own copies of the games. It contains no code or data from them.</p>
     </section>
+    <${Diagnostics} />
     <section class="ls-section">
       <h2>Built on</h2>
       <ul class="ls-list credits">
@@ -56,4 +59,30 @@ export function About() {
       </ul>
     </section>
   </div></div>`;
+}
+
+/** What to send when something goes wrong: this computer, the app and the library as text, the log's last lines,
+ *  and a problem report zip with the logs. */
+function Diagnostics() {
+  const [d, setD] = useState(null);
+  const load = () => api("diagnostics", { lines: 200 }).then(setD, (e) => showError(e, { about: "Reading the diagnostics" }));
+  useEffect(() => { load(); }, []);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(`${d.text}\n\nLog (last lines):\n${d.log.join("\n")}`); toast("Copied the diagnostics."); }
+    catch { toast("Couldn't copy: select the text below instead.", { error: true }); }
+  };
+  return html`<section class="ls-section" id="about-diagnostics">
+    <h2>Diagnostics</h2>
+    <p class="muted">When something doesn't work, a problem report says what Dark STL saw: this computer, the game folders and their notes, the layout of each
+      game folder (names and sizes only, no game data) and the log, which keeps the last few runs. Save one and send it with what you were doing.</p>
+    <div class="button-row">
+      <button type="button" class="primary compact" id="diag-report" onClick=${() => saveReport("from About")}>Save a problem report…</button>
+      <button type="button" class="ghost compact" id="diag-copy" disabled=${!d} onClick=${copy}>Copy diagnostics</button>
+      <button type="button" class="ghost compact" id="diag-logs" onClick=${async () => { try { await api("logs_open"); } catch (e) { showError(e); } }}>Open the log folder</button>
+      <button type="button" class="ghost compact" id="diag-reload" onClick=${load}>Refresh</button>
+    </div>
+    ${d ? html`<details><summary>What Dark STL knows</summary><pre class="diag-text" id="diag-text">${d.text}</pre></details>
+      <details><summary>The log's last lines</summary><pre class="diag-text" id="diag-log">${d.log.length ? d.log.join("\n") : "Nothing logged yet."}</pre>
+        <p class="muted">Kept in <span class="note-path">${d.log_folder}</span></p></details>` : html`<p class="muted">Reading…</p>`}
+  </section>`;
 }

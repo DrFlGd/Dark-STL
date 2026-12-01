@@ -1,7 +1,7 @@
 // What can be done to a game and its folders, the same from the sidebar's
 // right-click menu, a game's ⋯ menu and Settings.
 import { ui } from "./state.js";
-import { api, followJob, loadOverview, showInFolder, toast, plural } from "./api.js";
+import { api, followJob, loadOverview, showInFolder, toast, plural, showError } from "./api.js";
 import { forgetThumbs } from "./thumbs.js";
 
 export async function rescanFolder(path) {
@@ -12,7 +12,7 @@ export async function rescanFolder(path) {
     forgetThumbs(); // the folder's previews are drawn again
     toast(`Found ${plural(r.count, "model")} in ${r.path}`);
   } catch (e) {
-    toast(String(e.message || e));
+    showError(e);
   }
   loadOverview();
 }
@@ -82,7 +82,7 @@ export async function redrawPreviews(scope, what) {
     forgetThumbs(scope.ids || null);
     toast(scope.ids ? `Drawing ${what} again.` : `Drawing ${plural(r.models, "preview")} in ${what} again as they come into view.`);
   } catch (e) {
-    toast(String(e.message || e));
+    showError(e);
   }
 }
 
@@ -108,7 +108,7 @@ export async function readNames(game) {
     toast(r.named ? `${plural(r.named, "model")} in ${game} ${r.named === 1 ? "has" : "have"} ${r.named === 1 ? "its" : "their"} name from the game.`
       : `No names were found in ${game}'s files. Dark STL reads them from the FromSoftware games' item text and tables (Unpack copies them out of the game's archives).`, 7000);
   } catch (e) {
-    if (!e.stopped) toast(String(e.message || e));
+    if (!e.stopped) showError(e);
   }
 }
 

@@ -486,3 +486,27 @@ a.card-tag:hover { border-color: var(--graphite); color: var(--ink); }
   text-align: left; padding: 5px 8px; border-radius: 6px; }
 .install-pick .install-path { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .install-pick.active { background: color-mix(in srgb, var(--focus) 14%, transparent); }
+
+/* errors (api.js showError / toast error): red edge, kept longer, in Activity */
+.toast.toast-error { border-left: 4px solid var(--danger); }
+.status-activity { display: inline-flex; position: relative; }
+.status-activity-btn.has-errors { color: var(--danger); font-weight: 600; }
+.dot.error { background: var(--danger); }
+.status-stop-btn { color: var(--danger); }
+.activity-panel { max-height: min(60vh, 520px); overflow: auto; min-width: 380px; max-width: min(560px, calc(100vw - 24px)); }
+.activity-panel .job { align-items: flex-start; }
+.activity-panel .activity-error > span:first-child { color: var(--danger); }
+.activity-actions { display: flex; gap: 6px; flex: none; }
+.activity-foot { display: flex; justify-content: flex-end; padding-top: 6px; border-top: 1px solid var(--steel-2); margin-top: 4px; }
+.diag-text { max-height: 320px; overflow: auto; font-family: var(--font-mono, monospace); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--panel); border: 1px solid var(--steel-2); border-radius: var(--radius-s); padding: 8px 10px; }
+.button-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
+/* a model that couldn't be opened (modelpage.js ModelError) */
+.model-error-card { max-width: 760px; margin: 24px auto; padding: 18px 20px; border: 1px solid var(--steel-2); border-left: 4px solid var(--danger);
+  border-radius: var(--radius-m); background: var(--white); }
+.model-error-card h2 { margin: 0 0 8px; font-size: 17px; }
+.model-error-card p { overflow-wrap: anywhere; }
+/* a model that couldn't be read (models.js Broken) */
+.card.card-broken .thumb, .card.card-broken img { opacity: .55; }
+.card-broken-badge { position: absolute; top: 6px; left: 6px; display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px;
+  border-radius: 10px; background: var(--danger); color: var(--white); font-weight: 700; font-size: 12px; padding: 0 4px; }

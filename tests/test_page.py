@@ -509,8 +509,8 @@ def test_previews_stay_shown_and_a_job_stops_from_the_status_bar(page, app, weap
     page.fill("#target-vertices", "20000000")
     page.press("#target-vertices", "Tab")
     page.click("#mesh-run")
-    page.wait_for_selector("#status-job.can-stop .status-stop", timeout=10000)  # Stop is shown without hovering
-    page.click("#status-job")
+    page.wait_for_selector("#status-stop", timeout=10000)  # Stop is shown without hovering
+    page.click("#status-stop")
     page.wait_for_selector("text=Stopped evening out", timeout=120000)
     assert page.locator("#mesh-error").count() == 0 and page.locator("#mesh-kept").count() == 0
     assert page.text_content("#mesh-run") == "Even out the vertices"

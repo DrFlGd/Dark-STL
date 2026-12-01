@@ -16,7 +16,8 @@ import { routeHash, placeRoute, modelOf } from "./context.js";
 import { Icon } from "./icons.js";
 import { collectModelItem, modelFilesItem, redrawModelItem, arrangeModel, combineModels } from "./games.js";
 import { markItems, Related } from "./organise.js";
-import { api, binUrl, info, plural, bytesText, followJob, stopJob, toast, showInFolder, pickFolder, pickFile } from "./api.js";
+import { api, binUrl, info, plural, bytesText, followJob, stopJob, toast, showInFolder, pickFolder, pickFile, showError, errorDetails } from "./api.js";
+import { FixButton } from "./fixes.js";
 import { CommandBar } from "./layout.js";
 import { openMenu } from "./actions.js";
 import { Inspector, useWidth } from "./inspector.js";
@@ -157,17 +158,18 @@ export function ModelPage({ route }) {
   const libRev = useStore(ui, (st) => st.libRev); // renamed or moved: the same model, under its new name
   const attachRev = useStore(ui, (st) => st.attachRev); // a model attached to it or taken off: open it again
   const [switching, setSwitching] = useState(false);
+  const [retry, setRetry] = useState(0); // opened again after a fix (the Oodle DLL chosen, say)
   useEffect(() => {
     let live = true;
     setSwitching(true);
     api("model_open", { id, variant, choices }).then((v) => { if (live) { setM(v); setError(""); setSwitching(false); } },
-      (e) => { if (live) { setError(msg(e)); setSwitching(false); } });
+      (e) => { if (live) { setError(e); setSwitching(false); } });
     return () => { live = false; };
-  }, [id, variant, choicesKey, rev, libRev, attachRev]);
+  }, [id, variant, choicesKey, rev, libRev, attachRev, retry]);
   // a configurable model opens on its Configure tab
   useEffect(() => { if (m?.configuration && m.id === id) ui.set({ inspectorAsk: { page: "model", tab: "configure" } }); }, [m?.id, !!m?.configuration]);
   const entry = m?.entry;
-  useEffect(() => { if (entry?.id) rememberOpened(entry.id); }, [entry?.id]);
+  useEffect(() => { if (entry?.id || m?.id === id) rememberOpened(entry?.id || id); }, [entry?.id, m?.id]);
   const placeKey = entry ? JSON.stringify([entry.game, entry.category, entry.group]) : null;
   useEffect(() => {
     ui.set({ modelPlace: entry ? { game: entry.game, category: entry.category, group: entry.group } : null });
@@ -175,10 +177,11 @@ export function ModelPage({ route }) {
   }, [placeKey]);
   const back = () => (history.length > 1 ? history.back() : (location.hash = entry ? routeHash(placeRoute(entry.game, entry.category)) : "#/"));
   const bar = { id: "mp-head", back: { id: "mp-back", run: back } };
-  if (error) return html`<${CommandBar} ...${bar} title="Model" /><div class="pages"><p class="warn-note" role="alert" id="model-error">${error}</p></div>`;
+  if (error) return html`<${ModelError} id=${id} variant=${variant} error=${error} bar=${bar} back=${back} retry=${() => { setError(""); setRetry((n) => n + 1); }} />`;
   if (!m) return html`<${CommandBar} ...${bar} title="" /><div class="pages"><p class="muted" id="model-opening">Opening the model…</p></div>`;
   const up = entry ? [[entry.game, routeHash(placeRoute(entry.game))], [entry.category, routeHash(placeRoute(entry.game, entry.category))],
-    ...(entry.group ? [[entry.group, routeHash(placeRoute(entry.game, entry.category, entry.group))]] : [])] : [["Opened file", null]];
+    ...(entry.group ? [[entry.group, routeHash(placeRoute(entry.game, entry.category, entry.group))]] : [])]
+    : [[m.opened_game ? `Opened file · ${m.opened_game}` : "Opened file", "#/"]];
   const fileName = m.file.split(/[\\/]/).pop();
   const pick = (v) => { location.hash = routeHash(`model:${m.id}@${encodeURIComponent(v)}`); };
   const more = [
@@ -206,6 +209,41 @@ export function ModelPage({ route }) {
     <div class="model-page" id="model-page" data-model=${m.id}>
       <${Workspace} key=${m.sid} m=${m} variant=${variant} switching=${switching} />
     </div>`;
+}
+
+const KIND_TITLES = { needs_file: "It needs something of the game's own", encrypted: "It's encrypted", damaged: "Its file looks damaged",
+  unsupported: "Dark STL doesn't read this yet", missing: "Its file isn't there any more", internal: "Dark STL ran into a problem" };
+
+/** The page of a model that couldn't be opened: its name and place, what went wrong in words, and what can be done
+ *  (the fix the error offers, open it again, export its files for a review, show it, copy the details). */
+function ModelError({ id, variant, error, bar, back, retry }) {
+  const [entry, setEntry] = useState(null);
+  useEffect(() => { api("model_entry", { id }).then(setEntry, () => setEntry(null)); }, [id]);
+  const text = msg(error);
+  const label = entry?.label || entry?.name || "This model";
+  const up = entry?.game ? [[entry.game, routeHash(placeRoute(entry.game))], ...(entry.category ? [[entry.category, routeHash(placeRoute(entry.game, entry.category))]] : [])] : [];
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(errorDetails(error, `Opening ${label}${entry?.file ? ` (${entry.file})` : ""}`)); toast("Copied the details."); }
+    catch { toast("Couldn't copy.", { error: true }); }
+  };
+  return html`<${CommandBar} ...${bar} up=${up} title=${html`<h1 id="mp-name">${label}</h1>`} />
+    <div class="pages"><section class="model-error-card" id="model-error" role="alert" data-kind=${error?.kind || ""}>
+      <h2>${KIND_TITLES[error?.kind] || `${label} couldn't be opened`}</h2>
+      <p id="model-error-text">${text}</p>
+      ${entry?.file ? html`<p class="muted note-path">${entry.file}</p>` : null}
+      <div class="button-row">
+        <${FixButton} fix=${error?.fix} after=${retry} about=${`Opening ${label}`} className="primary compact" id="model-error-fix" />
+        <button type="button" class="ghost compact" id="model-error-retry" onClick=${retry}>Try again</button>
+        <button type="button" class="ghost compact" id="model-error-files" title="A zip of its files and a report, to send for review"
+          onClick=${() => modelFilesItem({ id, label }, variant).run()}>Export model files…</button>
+        ${entry?.file ? html`<button type="button" class="ghost compact" id="model-error-show" onClick=${() => showInFolder(entry.file)}>Show in folder</button>` : null}
+        <button type="button" class="ghost compact" id="model-error-copy" onClick=${copy}>Copy details</button>
+        <button type="button" class="ghost compact" id="model-error-back" onClick=${back}>Back to the list</button>
+      </div>
+      ${error?.kind === "internal" ? html`<p class="muted">This is a problem in Dark STL, not in your files. A problem report (About › Diagnostics) with the model's files helps get it fixed.</p>`
+        : ["format", "damaged", "unsupported"].includes(error?.kind) ? html`<p class="muted" id="model-error-hint">The file may be damaged (verify the game's files and Rescan), from another version
+          of the game, or a kind Dark STL doesn't read yet. Export model files… makes a zip of its files and a report to send for a look.</p>` : null}
+    </section></div>`;
 }
 
 /** A configuration of the model's own: the model as its base, no slots yet; it opens with the editor. */
@@ -702,7 +740,7 @@ function TexturesTab({ m, args, s, set, run, setRun, call, sendSettings, over, u
     try {
       const { path } = await api("texture_save", { sid: m.sid, key: sel });
       toast(`Saved ${path.split(/[\\/]/).pop()}`, { ms: 6000, action: { label: "Show in folder", run: () => showInFolder(path) } });
-    } catch (e) { toast(msg(e)); }
+    } catch (e) { showError(e); }
   };
   const nameOf = (k) => m.textures.find((t) => t.key === k)?.name;
   const canPick = !!m.entry && !m.configuration; // the texture picker files choices under the model's place in the game

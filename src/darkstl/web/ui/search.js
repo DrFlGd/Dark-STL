@@ -37,13 +37,13 @@ function filterArgs(f) {
   const tri = TRI_RANGES.find(([id]) => id === f.tris) || TRI_RANGES[0];
   return {
     games: f.games || [], kinds: f.kinds || [], tags: f.tags || [],
-    animated: f.animated ? true : null, textured: f.textured ? true : null, starred: f.starred ? true : null,
+    animated: f.animated ? true : null, textured: f.textured ? true : null, starred: f.starred ? true : null, broken: f.broken ? true : null,
     tri_min: tri[2], tri_max: tri[3],
     collected: f.collected === "yes" ? true : f.collected === "no" ? false : null,
   };
 }
 
-const anyFilter = (f) => !!((f.games || []).length || (f.kinds || []).length || (f.tags || []).length || f.starred || f.animated || f.textured
+const anyFilter = (f) => !!((f.games || []).length || (f.kinds || []).length || (f.tags || []).length || f.starred || f.animated || f.textured || f.broken
   || (f.tris && f.tris !== "any") || (f.collected && f.collected !== "any"));
 
 function Chip({ id, on, label, count, title, onClick, icon }) {
@@ -81,6 +81,7 @@ function Filters({ f, setF, games, facets }) {
       <${Chip} id="filter-textured" on=${!!f.textured} label="Has textures" title="Only models that come with textures" onClick=${() => setF({ textured: !f.textured })} />
       <${MenuChip} id="filter-tris" options=${TRI_RANGES} value=${f.tris || "any"} title="How many triangles the model has" onChange=${(v) => setF({ tris: v })} />
       <${MenuChip} id="filter-collected" options=${COLLECTED} value=${f.collected || "any"} title="Whether the model is a copy collected into the app, which opens without the game" onChange=${(v) => setF({ collected: v })} />
+      <${Chip} id="filter-broken" on=${!!f.broken} label="Can't be read" title="Only models that couldn't be read when their preview was drawn or they were opened" onClick=${() => setF({ broken: !f.broken })} />
       <${Chip} id="filter-starred" on=${!!f.starred} label="Starred" icon=${Icon.star(12, !!f.starred)} title="Only the models you starred" onClick=${() => setF({ starred: !f.starred })} />
       ${anyFilter(f) ? html`<button type="button" class="ghost compact" id="filter-clear" title="Clear every filter" onClick=${() => ui.set({ searchFilters: {} })}>${Icon.close(12)} Clear filters</button>` : null}
     </div>
@@ -150,7 +151,7 @@ export function SearchPage() {
     if (!groups.length || groups[groups.length - 1].game !== m.game) groups.push({ game: m.game, items: [] });
     groups[groups.length - 1].items.push(m);
   }
-  const statsFilter = s.f.animated || s.f.textured || (s.f.tris && s.f.tris !== "any") || ["size", "triangles", "parts", "textures", "animated"].includes(sort.by);
+  const statsFilter = s.f.animated || s.f.textured || s.f.broken || (s.f.tris && s.f.tris !== "any") || ["size", "triangles", "parts", "textures", "animated"].includes(sort.by);
   return html`<${CommandBar} id="search-head" selection=${pick.bar} title=${html`<h1 class="crumbs">${Icon.search(18)}<span class="crumbs-name">Search every game</span></h1>`}
       count=${html`<span class="page-count" id="search-count">${fresh ? plural(fresh.total, "model") : ""}</span>`}
       search=${search}

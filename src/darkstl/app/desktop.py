@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import webbrowser
+from pathlib import Path
 
 from .config import Config, cache_dir
 from .server import AppServer
@@ -39,9 +40,15 @@ class WebviewHost(Host):
 
 
 def start(folders: list[str] | None = None, port: int = 0) -> tuple[Service, AppServer]:
+    from . import logs
+
+    logs.setup(cache_dir())
     service = Service(Config.load(), cache_dir())
     service.load_folders()
     for folder in folders or []:
+        if Path(folder).is_file():  # a model file: the page opens it once it's up
+            service.start_file = str(Path(folder).resolve())
+            continue
         try:
             service.call("folder_add", {"path": folder})
         except Exception as exc:  # noqa: BLE001 - reported, the app still starts

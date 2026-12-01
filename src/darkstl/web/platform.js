@@ -23,7 +23,7 @@ async function serverApi(cmd, args = {}) {
     throw new Error("Dark STL isn't running any more. Start it again, then reload this page.");
   }
   const data = await res.json().catch(() => ({ error: `${res.status} ${res.statusText}` }));
-  if (!res.ok) throw new Error(data.error || `${res.status} ${res.statusText}`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `${res.status} ${res.statusText}`), { kind: data.kind, fix: data.fix, ref: data.ref, detail: data.detail });
   return data.result;
 }
 

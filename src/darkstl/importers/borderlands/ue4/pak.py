@@ -296,7 +296,8 @@ def open_pak(path: str | os.PathLike, keys: list[bytes] = ()) -> Pak:
         raw = f.read(isize)
     candidates = list(keys) if enc else [None]
     if enc and not candidates:
-        raise FormatError(f"{path.name} has an encrypted index: it needs the game's AES key")
+        raise FormatError(f"{path.name} has an encrypted index: it needs the game's AES key (Settings > Game tools > "
+                          "Unreal games)")
     last: Exception | None = None
     for key in candidates:
         u8 = methods[-1:] == ["#u8"]
@@ -308,7 +309,8 @@ def open_pak(path: str | os.PathLike, keys: list[bytes] = ()) -> Pak:
         except (FormatError, struct.error, UnicodeDecodeError, ValueError) as e:
             last = e
     if enc:
-        raise FormatError(f"{path.name}: none of the AES keys opens its index") from last
+        raise FormatError(f"{path.name} didn't open with any AES key Dark STL has: the key given is probably for another "
+                          "game or version. Add the right one in Settings > Game tools > Unreal games") from last
     raise FormatError(f"{path.name}: {last}") from last
 
 
