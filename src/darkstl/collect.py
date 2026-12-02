@@ -28,6 +28,7 @@ from .model import CatalogEntry
 KINDS = ("model", "texture", "animation", "other")
 MANIFEST = "darkstl-collection.json"
 CONFIGS = "collected.darkstl-configs.json"  # the configurable models collected (see configs.in_folder)
+ORIGINALS = "darkstl-originals.json"  # what a game's folder of original files kept beside its packages holds
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,7 @@ class Plan:
     files: list[PlannedFile] = field(default_factory=list)
     roots: list[Path] = field(default_factory=list)  # the game folders the files come from
     configurations: list = field(default_factory=list)  # configs.Configuration, naming the copies
+    moved: dict = field(default_factory=dict)  # archive member -> where its copy goes (below ``folder``)
 
     @property
     def to_copy(self) -> list[PlannedFile]:
@@ -111,11 +113,13 @@ def relative_path(path: Path, roots: list[Path]) -> Path:
 def plan(library: Path, game: str, entries: list[CatalogEntry], roots: list[Path], options: CollectOptions,
          related: Callable[[CatalogEntry], list[RelatedFile]],
          extras: Callable[[Path], list[RelatedFile]] | None = None,
-         progress: Callable[[int, str], None] | None = None, configurations: list = ()) -> Plan:
+         progress: Callable[[int, str], None] | None = None, configurations: list = (),
+         folder: Path | None = None) -> Plan:
     """What collecting ``entries`` would copy, and what is already there. ``progress(i, model)`` is called
     before each model is read (it may raise to stop). ``configurations`` (with their files resolved) are
-    kept with the copies, naming them."""
-    folder = Path(library) / _folder_name(game)
+    kept with the copies, naming them. ``folder``: where the copies go, when not the game's own folder in the
+    library (the original files kept beside its packages: see :func:`originals_folder`)."""
+    folder = Path(folder) if folder is not None else Path(library) / _folder_name(game)
     out = Plan(game, folder, [e.stem for e in entries], roots=[Path(r) for r in roots if not _is_under(Path(r), folder)])
     seen: set[Path] = set()
     moved: dict[Path, str] = {}  # archive member -> where its copy goes
@@ -159,6 +163,7 @@ def plan(library: Path, game: str, entries: list[CatalogEntry], roots: list[Path
             for f in extras(root):
                 add(f, "")
     out.configurations = [moved_config(c, moved, roots, folder) for c in configurations]
+    out.moved = moved
     return out
 
 
@@ -213,13 +218,18 @@ def write_configurations(folder: Path, game: str, found: list) -> Path:
     return path
 
 
-def run(plan: Plan, progress: Callable[[float, str], None] | None = None) -> dict:
-    """Copy the plan's files (those not already there), keeping their dates."""
+def run(plan: Plan, progress: Callable[[float, str], None] | None = None, manifest: bool = True,
+        check: Callable[[], None] | None = None) -> dict:
+    """Copy the plan's files (those not already there), keeping their dates. ``manifest``: note the folder
+    as the game's collected copies (listed in the library); the original files kept beside packages aren't.
+    ``check`` is called before each file (it may raise to stop)."""
     todo = plan.to_copy
     total = sum(f.size for f in todo) or 1
     done = 0
     copied = 0
     for f in todo:
+        if check is not None:
+            check()
         if progress:
             progress(done / total, f"{f.model or f.kind}: {f.source.name}")
         f.target.parent.mkdir(parents=True, exist_ok=True)
@@ -233,7 +243,8 @@ def run(plan: Plan, progress: Callable[[float, str], None] | None = None) -> dic
         copied += 1
     if plan.configurations:
         write_configurations(plan.folder, plan.game, plan.configurations)
-    write_manifest(plan.folder, plan.game, plan.models, sorted({str(r) for r in plan.roots}))
+    if manifest:
+        write_manifest(plan.folder, plan.game, plan.models, sorted({str(r) for r in plan.roots}))
     if progress:
         progress(1.0, "Done")
     return {"game": plan.game, "folder": str(plan.folder), "models": len(plan.models), "copied": copied,
@@ -311,12 +322,31 @@ def move_folder(src: Path, dst: Path) -> None:
     shutil.rmtree(src, ignore_errors=True)
 
 
+def move_originals(src: Path, dst: Path) -> None:
+    """Move a game's folder of original files kept beside its packages to ``dst``; into what's there already
+    when it exists (the two notes of what each holds made one)."""
+    src, dst = Path(src), Path(dst)
+    if not dst.exists():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(dst))
+        return
+    data = read_originals(src) or {}
+    for dirpath, _dirs, names in os.walk(src):
+        rel = Path(dirpath).relative_to(src)
+        (dst / rel).mkdir(parents=True, exist_ok=True)
+        for name in names:
+            if name != ORIGINALS:
+                shutil.move(str(Path(dirpath) / name), str(dst / rel / name))
+    write_originals(dst, data.get("game") or dst.name, data.get("files") or {}, data.get("sources") or [])
+    shutil.rmtree(src, ignore_errors=True)
+
+
 def folder_size(folder: Path) -> tuple[int, int]:
     """(files, bytes) under a folder (the copies: not the notes of what they are)."""
     files = total = 0
     for dirpath, _dirs, names in os.walk(folder):
         for name in names:
-            if name == MANIFEST:
+            if name in (MANIFEST, ORIGINALS):
                 continue
             try:
                 total += (Path(dirpath) / name).stat().st_size
@@ -324,6 +354,46 @@ def folder_size(folder: Path) -> tuple[int, int]:
             except OSError:
                 continue
     return files, total
+
+
+def originals_folder(library: Path, game: str) -> Path:
+    """Where the original game files a game's packages are written from are kept, when Collect is asked to
+    keep them (so its packages can be written again, by a newer importer, without the game installed). Not
+    listed in the library: the packages are the game's models."""
+    return Path(library) / f"{_folder_name(game)} originals"
+
+
+def read_originals(folder: Path) -> dict | None:
+    """What a folder of original files kept beside a game's packages says about itself, or None."""
+    try:
+        data = json.loads((Path(folder) / ORIGINALS).read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("kind") != "originals" or not str(data.get("game") or "").strip():
+        return None
+    return data
+
+
+def write_originals(folder: Path, game: str, files: dict[str, str], sources: list[str] = ()) -> dict:
+    """Note (or bring up to date) what a folder of original files holds. ``files``: for each model file
+    written as a package, its path in the game (its package's ``source``) -> where its copy is below
+    ``folder`` (an archive member's copy is a loose file, elsewhere than its path in the game says)."""
+    from . import __version__
+
+    folder = Path(folder)
+    old = read_originals(folder) or {}
+    kept = dict(old.get("files") or {})
+    kept.update({str(k).replace("\\", "/"): str(v).replace("\\", "/") for k, v in files.items()})
+    count, size = folder_size(folder)
+    data = {"kind": "originals", "app": "Dark STL", "format": 1, "game": game, "files": dict(sorted(kept.items())),
+            "sources": sorted(set(old.get("sources") or []) | set(sources)), "count": count, "bytes": size,
+            "created": old.get("created") or time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "updated": time.strftime("%Y-%m-%dT%H:%M:%S"), "version": __version__}
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = folder / f"{ORIGINALS}.part"
+    tmp.write_text(json.dumps(data, indent=1), "utf-8")
+    os.replace(tmp, folder / ORIGINALS)
+    return data
 
 
 def packages_folder(library: Path, game: str) -> Path:
@@ -344,6 +414,6 @@ def _is_under(path: Path, root: Path) -> bool:
         return False
 
 
-__all__ = ["CONFIGS", "KINDS", "MANIFEST", "CollectOptions", "Plan", "PlannedFile", "RelatedFile", "collected_path",
-           "collections_in", "folder_size", "move_folder", "packages_folder", "plan", "read_manifest", "relative_path",
-           "run", "write_configurations", "write_manifest"]
+__all__ = ["CONFIGS", "KINDS", "MANIFEST", "ORIGINALS", "CollectOptions", "Plan", "PlannedFile", "RelatedFile", "collected_path",
+           "collections_in", "folder_size", "move_folder", "move_originals", "originals_folder", "packages_folder", "plan", "read_manifest",
+           "read_originals", "relative_path", "run", "write_configurations", "write_manifest", "write_originals"]

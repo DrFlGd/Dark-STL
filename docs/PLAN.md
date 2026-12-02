@@ -1561,6 +1561,12 @@ The plan in the backlog entry below, built in stages:
       (UModel, FModel) importers beside OBJ, PSK materials' textures found through the tools' material
       files, and every loose picture in such a folder offered by the texture picker and kept by "Every
       texture of the game"
+- [x] The original game files kept beside the packages (0.62.0, Jerred's ask on 2026-12-02): Collect >
+      Model packages > *Keep the original game files too* also copies what each model reads, as *Game
+      files* would, into `<library>/<game> originals/` (not listed; `darkstl-originals.json` maps each
+      package's path in the game to its copy). The game's ⋯ menu writes every package again from them
+      (no game installed: same package folders, names and kinds kept) and deletes them, saying how much
+      that frees. Tested for every game the offline-collect tests cover
 
 ### Phase 6: Grand Theft Auto
 

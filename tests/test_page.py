@@ -1183,6 +1183,39 @@ def test_collect_keeps_every_texture_of_the_game_after_saying_how_much(page, app
     page.wait_for_selector("#collect-plan-textures :text('kept already')", timeout=30000)
 
 
+def test_collect_keeps_the_original_files_and_the_game_menu_rebuilds_and_deletes_them(page, app, weapon_dir):  # noqa: F811
+    """Collect > Model packages > Keep the original game files too: says how much, keeps them; the game's ⋯ menu
+    then writes its packages again from them, and deletes them (after saying how much that frees)."""
+    app.service.call("folder_add", {"path": str(weapon_dir)})
+    page.goto(app.url + "#/browse/Dark%20Souls%20III")
+    page.wait_for_selector("#place-collect", timeout=30000)
+    page.click("#place-collect")
+    page.wait_for_selector("#collect-plan-text", timeout=30000)
+    assert not page.query_selector("#collect-plan-originals")
+    page.check('[data-collect="keep_originals"]')
+    page.wait_for_selector("#collect-plan-originals", timeout=30000)
+    assert "Original game files:" in page.text_content("#collect-plan-originals")
+    assert "originals" in page.text_content("#collect-plan-originals")
+    page.click("#collect-dialog-ok")
+    page.wait_for_selector("#toast :text('original files kept')", timeout=60000)
+    kept = app.service.call("originals_info", {"game": "Dark Souls III"})
+    assert kept["kept"] and kept["bytes"] > 0
+    page.goto(app.url + "#/browse/Dark%20Souls%20III")
+    page.wait_for_selector("#browse-more", timeout=30000)
+    page.click("#browse-more")
+    page.click('[data-action="originals-rebuild"]')
+    page.wait_for_selector("#toast :text('again from its original files')", timeout=60000)
+    page.click("#browse-more")
+    page.click('[data-action="originals-delete"]')
+    page.wait_for_selector("#confirm-dialog")
+    assert "Frees" in page.text_content("#confirm-dialog")
+    page.click("#confirm-dialog-ok")
+    page.wait_for_selector("#toast :text('freed')", timeout=30000)
+    assert not app.service.call("originals_info", {"game": "Dark Souls III"})["kept"]
+    page.click("#browse-more")
+    assert not page.query_selector('[data-action="originals-delete"]')
+
+
 def test_the_texture_picker_assigns_a_texture_by_name(page, app, weapon_dir):  # noqa: F811
     """Materials on the Textures tab: Change… finds a texture of the game by name, shows it, and uses it."""
     from test_overlay import _game_with_a_wall

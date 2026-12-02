@@ -1,8 +1,9 @@
 """A collected game works without the game: for each kind of game, collect everything, take the game's folder
 away (as if it were uninstalled), and open every model, texture, pose and configuration again from the copy
-alone. What each shows must be what it showed from the game. Each game is collected both ways: as copies of
-its files, and imported as model packages (configurable models too, Borderlands 2 skins mixed for each part
-included)."""
+alone. What each shows must be what it showed from the game. Each game is collected three ways: as copies of
+its files, imported as model packages (configurable models too, Borderlands 2 skins mixed for each part
+included), and as packages with the original files kept beside them, from which, the game gone, every package
+is written again (as after an update improved the importer)."""
 
 import hashlib
 import json
@@ -74,8 +75,15 @@ def collect_and_uninstall(home, game_dir: Path, game: str | None = None,  # noqa
     game = wait(s, s.call("folder_add", args)["job"])["game"]
     before = _everything(s, game)
     assert before, "the game lists models"
-    plan = wait(s, s.call("collect_plan", {"game": game, "job": 1, "packages": packages})["job"])
-    done = wait(s, s.call("collect_run", {"game": game, "packages": packages})["job"])
+    originals = packages == "originals"
+    packages = bool(packages)
+    plan = wait(s, s.call("collect_plan", {"game": game, "job": 1, "packages": packages,
+                                           "keep_originals": originals})["job"])
+    done = wait(s, s.call("collect_run", {"game": game, "packages": packages, "keep_originals": originals})["job"])
+    if originals:
+        assert plan["originals"]["files"] > 0 and done["originals"]["copied"] == plan["originals"]["to_copy"]
+        kept = Path(done["originals"]["folder"])
+        assert kept.is_dir() and kept.name.endswith(" originals")
     if packages:
         assert not done["failed"], done["failed"]
         assert done["written"] + done["configurable"] > 0
@@ -89,6 +97,10 @@ def collect_and_uninstall(home, game_dir: Path, game: str | None = None,  # noqa
     try:
         again = _service(home, "cache2")  # a fresh start, with nothing kept from the game
         wait(again, again.load_folders().id)
+        if originals:
+            rebuild_from_originals(home, again, game, Path(plan["folder"]), kept)
+            again = _service(home, "cache3")
+            wait(again, again.load_folders().id)
         after = _everything(again, game)
         if packages:  # every model opens from its package, configurable ones too (but any whose paint couldn't
             # be kept, which are copied as game files)
@@ -106,6 +118,47 @@ def collect_and_uninstall(home, game_dir: Path, game: str | None = None,  # noqa
     return before, after, plan
 
 
+def _packages_written(folder: Path) -> dict:
+    return {p.relative_to(folder).as_posix(): json.loads(p.read_text())["written"] + str(p.stat().st_mtime_ns)
+            for p in folder.rglob("package.json")}
+
+
+def rebuild_from_originals(home, s: Service, game: str, packages: Path, kept: Path) -> None:  # noqa: F811
+    """With the game gone: the original files kept aren't listed as models, and every package is written again
+    from them, in its own place (none new, none left out)."""
+    info = s.call("originals_info", {"game": game})
+    assert info["kept"] and info["bytes"] > 0 and info["models"] > 0, info
+    games = {g["name"]: g for g in s.call("overview")["games"]}
+    assert games[game]["originals"]["bytes"] == info["bytes"]
+    assert not any(str(kept) in f["path"] for f in games[game]["folders"]), "the original files aren't listed"
+    items = s.call("models_query", {"game": game, "limit": 100000})["items"]
+    assert not any(str(kept) in (i.get("file") or "") for i in items)
+    old = _packages_written(packages)
+    done = wait(s, s.call("originals_rebuild", {"game": game})["job"])
+    assert not done["failed"] and not done.get("not_packed"), done
+    new = _packages_written(packages)
+    assert set(new) == set(old), (sorted(set(new) ^ set(old)))
+    assert all(new[k] != old[k] for k in old), "every package is written again"
+
+
+def test_originals_deleted(home, weapon_dir):  # noqa: F811
+    """Deleting a game's kept original files frees their space; the packages stay and still open."""
+    s = _service(home)
+    game = wait(s, s.call("folder_add", {"path": str(weapon_dir)})["job"])["game"]
+    done = wait(s, s.call("collect_run", {"game": game, "packages": True, "keep_originals": True})["job"])
+    folder = Path(done["originals"]["folder"])
+    info = s.call("originals_info", {"game": game})
+    assert info["kept"] and info["bytes"] == done["originals"]["total_bytes"] > 0
+    again = wait(s, s.call("collect_run", {"game": game, "packages": True, "keep_originals": True})["job"])
+    assert again["originals"]["copied"] == 0, "kept already"
+    gone = s.call("originals_delete", {"game": game})
+    assert gone["bytes"] == info["bytes"] and not folder.exists()
+    assert not s.call("originals_info", {"game": game})["kept"]
+    assert "originals" not in {g["name"]: g for g in s.call("overview")["games"]}[game]
+    with pytest.raises(Exception, match="No original files"):
+        s.call("originals_rebuild", {"game": game})
+
+
 def _is_part(item: dict, items: list[dict]) -> bool:
     """A part file of a configurable model, copied as a game file with it."""
     return any(i.get("configurable") for i in items) and item["importer"] != "package"
@@ -117,7 +170,7 @@ def assert_same(before: dict, after: dict) -> None:
         assert after[key] == shown, f"{key} differs in the collected copy: {after[key]} vs {shown}"
 
 
-@pytest.fixture(params=[False, True], ids=["files", "packages"])
+@pytest.fixture(params=[False, True, "originals"], ids=["files", "packages", "originals"])
 def packages(request):
     return request.param
 

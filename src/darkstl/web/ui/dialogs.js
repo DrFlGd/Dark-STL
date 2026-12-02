@@ -317,7 +317,7 @@ function Collect({ game, category, group, model }) {
   if (game) scopes.push({ key: "game", label: `All of ${game}`, args: { game } });
   const [scope, setScope] = useState(scopes[0].key);
   const [opts, setOpts] = useState({ textures: true, animations: true, player_animations: false, lod: false, packages: true,
-    all_textures: false });
+    all_textures: false, keep_originals: false });
   const packages = !!opts.packages;
   const allTextures = packages && scope === "game" && !!opts.all_textures; // every texture of the game, not only the models'
   const [plan, setPlan] = useState(null);
@@ -331,7 +331,7 @@ function Collect({ game, category, group, model }) {
   useEffect(() => () => { shown.current = false; }, []);
   const args = { ...(scopes.find((s) => s.key === scope) || scopes[0]).args, textures: opts.textures, animations: opts.animations,
     player_animations: opts.player_animations, lod: opts.lod, lod_copies: opts.lod, packages,
-    ...(allTextures ? { all_textures: true } : {}) };
+    ...(allTextures ? { all_textures: true } : {}), ...(packages && opts.keep_originals ? { keep_originals: true } : {}) };
   const argsKey = JSON.stringify(args);
   const [reading, setReading] = useState("");
   useEffect(() => {
@@ -365,8 +365,9 @@ function Collect({ game, category, group, model }) {
       const failed = r.failures ? ` · ${plural(r.failures, "model")} couldn't be read` : "";
       const tex = r.textures ? ` · ${r.textures.stored ? `${plural(r.textures.stored, "texture")} kept` : "every texture kept already"}${
         r.textures.failures ? `, ${plural(r.textures.failures, "texture")} couldn't be read` : ""}` : "";
-      toast(packages ? (r.written || r.textures?.stored ? `Imported ${plural(r.written, "model")} as packages (${bytesText(r.bytes)})${tex}${failed}`
-          : `Everything was imported already${tex}${failed}`)
+      const orig = r.originals ? ` · ${r.originals.copied ? `original files kept (${bytesText(r.originals.bytes)})` : "original files kept already"}` : "";
+      toast(packages ? (r.written || r.textures?.stored ? `Imported ${plural(r.written, "model")} as packages (${bytesText(r.bytes)})${tex}${orig}${failed}`
+          : `Everything was imported already${tex}${orig}${failed}`)
         : r.copied ? `Copied ${plural(r.copied, "file")} (${bytesText(r.bytes)}) into the app's library`
         : "Everything was already in the app's library", { ms: 6000, action: { label: "Show in folder", run: () => showInFolder(r.folder) } });
     } catch (e) {
@@ -390,7 +391,7 @@ function Collect({ game, category, group, model }) {
     <span>${label}${sub ? html`<small class="muted">${sub}</small>` : null}</span></label>`;
   const n = plan?.models ?? plan?.count;
   const submitLabel = busy ? "Collecting…"
-    : (packages ? plan && !plan.to_write && !plan.configurable && !plan.textures?.to_store : plan && !plan.to_copy && plan.files) ? "Already collected"
+    : (packages ? plan && !plan.to_write && !plan.configurable && !plan.textures?.to_store && !plan.originals?.to_copy : plan && !plan.to_copy && plan.files) ? "Already collected"
     : n ? `Collect ${plural(n, "model")}` : "Collect";
   return html`<${Dialog} title="Collect into the app" id="collect-dialog" onSubmit=${submit} busy=${busy || !plan} error=${error}
       submitLabel=${submitLabel} onCancel=${busy ? stop : null} onBackground=${busy ? close : null}>
@@ -421,6 +422,8 @@ function Collect({ game, category, group, model }) {
       ${check("lod", "Low-detail copies", "the _l models the game shows from afar")}
       ${packages && scope === "game" ? check("all_textures", "Every texture of the game",
         "not only those its models use: kept still compressed, for the texture picker and after the game is uninstalled") : null}
+      ${packages ? check("keep_originals", "Keep the original game files too",
+        "copies of the game files the packages are written from, kept apart (not listed), so a newer Dark STL can write the packages again after the game is uninstalled. Delete them from the game's ⋯ menu once you trust its packages") : null}
     </div>
     <div class="collect-plan" id="collect-plan" aria-live="polite">
       ${planError ? html`<p class="warn-text" id="collect-plan-error">${planError}</p>`
@@ -432,6 +435,9 @@ function Collect({ game, category, group, model }) {
           : plan.textures.to_store ? html`<b>${plural(plan.textures.to_store, "texture")}</b> to keep, about <b>${bytesText(plan.textures.bytes)}</b>${
             plan.textures.present ? html`<span class="muted"> · ${plural(plan.textures.present, "texture")} kept already</span>` : null}`
           : html`<span class="muted">Every one of the game's ${plural(plan.textures.listed, "texture")} is kept already.</span>`}</p>` : null}
+        ${plan.originals ? html`<p id="collect-plan-originals">Original game files: ${plural(plan.originals.files, "file")} · ${bytesText(plan.originals.bytes)}${
+          plan.originals.present ? html`<span class="muted"> · ${plan.originals.to_copy ? `${plural(plan.originals.present, "file")} kept already, ${bytesText(plan.originals.bytes_to_copy)} to copy` : "all kept already"}</span>` : null}<br />
+          <small class="muted">into <span class="note-path">${plan.originals.folder}</span></small></p>` : null}
         <p class="muted">Into <span class="note-path" id="collect-folder">${plan.folder}</span> · <a href=${routeHash("settings:library")} id="collect-change-folder" onClick=${close}>change where</a></p>`
       : html`<p id="collect-plan-text"><b>${plural(plan.models, "model")}</b> · ${plural(plan.files, "file")} · ${bytesText(plan.bytes)}
           ${plan.present ? html`<span class="muted"> · ${plan.to_copy ? `${plural(plan.present, "file")} already there, ${bytesText(plan.bytes_to_copy)} to copy` : "all already there"}</span>` : null}</p>

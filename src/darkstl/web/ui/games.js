@@ -1,7 +1,7 @@
 // What can be done to a game and its folders, the same from the sidebar's
 // right-click menu, a game's ⋯ menu and Settings.
 import { ui } from "./state.js";
-import { api, followJob, loadOverview, showInFolder, toast, plural, showError } from "./api.js";
+import { api, followJob, loadOverview, showInFolder, toast, plural, bytesText, showError } from "./api.js";
 import { forgetThumbs } from "./thumbs.js";
 
 export async function rescanFolder(path) {
@@ -112,6 +112,53 @@ export async function readNames(game) {
   }
 }
 
+/** Write a game's model packages again from the original game files kept beside them (after an update improved
+ *  its importer), without the game installed. */
+export async function rebuildFromOriginals(game) {
+  try {
+    const { job } = await api("originals_rebuild", { game });
+    const r = await followJob(job, `Writing ${game}'s packages again`);
+    forgetThumbs();
+    await loadOverview();
+    ui.set((s) => ({ libRev: (s.libRev || 0) + 1 }));
+    const failed = r.failures ? ` · ${plural(r.failures, "model")} couldn't be read` : "";
+    toast(`Wrote ${plural(r.written, "package")} of ${game} again from its original files${failed}`, 7000);
+  } catch (e) {
+    if (!e.stopped) showError(e);
+  }
+}
+
+/** Delete the original game files kept beside a game's packages, once its packages are trusted. */
+export function deleteOriginals(game, originals) {
+  ui.set({
+    dialog: {
+      type: "confirm", title: `Delete the original files of ${game}?`, button: `Delete ${bytesText(originals.bytes)}`,
+      text: `Frees ${bytesText(originals.bytes)} (${plural(originals.files, "file")} in ${originals.folder}). ${game}'s model packages stay `
+        + "and open as before, but they can then only be written again (by a newer Dark STL) from the game itself, installed and in the library. "
+        + "Collecting with \u201cKeep the original game files too\u201d keeps them again.",
+      run: async () => {
+        const r = await api("originals_delete", { game });
+        await loadOverview();
+        toast(`Deleted the original files of ${game}: ${bytesText(r.bytes)} freed`);
+      },
+    },
+  });
+}
+
+/** The menu items for the original game files kept beside a game's packages. */
+function originalsItems(game) {
+  const o = game.originals;
+  if (!o) return [];
+  return [
+    { sep: true }, { head: `Original game files (${bytesText(o.bytes)})` },
+    { id: "originals-rebuild", label: "Write packages again from them", sub: "after an update improved how this game is imported; the game needn't be installed",
+      icon: "refresh", run: () => rebuildFromOriginals(game.name) },
+    { id: "originals-show", label: "Show in folder", icon: "folder", run: () => showInFolder(o.folder) },
+    { id: "originals-delete", label: "Delete the original files…", sub: `frees ${bytesText(o.bytes)}; the packages stay`, icon: "trash", danger: true,
+      run: () => deleteOriginals(game.name, o) },
+  ];
+}
+
 /** The game's menu: add a folder to it, collect it, and each of its folders' actions. */
 export function gameMenu(game, place) {
   const items = [
@@ -122,6 +169,7 @@ export function gameMenu(game, place) {
       run: () => redrawPreviews({ game: game.name, category: place?.category || null, group: place?.group ?? null }, place?.group || place?.category || game.name) },
     { id: "game-names", label: "Read in-game names", sub: "name its models as the game does, from its item text", icon: "edit",
       disabled: game.folders.length ? false : "This game has no folder to read them from.", run: () => readNames(game.name) },
+    ...originalsItems(game),
   ];
   for (const f of game.folders) {
     const name = f.path.split(/[\\/]/).filter(Boolean).pop();
