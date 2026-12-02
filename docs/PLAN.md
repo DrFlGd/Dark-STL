@@ -8,7 +8,9 @@ before printing (configure, pose, clean, enhance). Print post-processing (making
 watertight, cutting it into pieces, painting it for a multi-colour printer) belongs to the
 companion app [Model Painter](https://github.com/DrFlGd/Model-Painter), which Export hands models
 to; Dark STL's own Finish and Cut tabs and its painted 3MF moved there in 0.55.0 (Phase 8 of the
-roadmap). Stands and bases are out of scope.
+roadmap). Since 2026-12-02 Model Painter also takes over cleaning and posing of rigged models, posed
+with the game animations Dark STL exports to it (Phase 12, "Clean and Pose"). Stands and bases are out
+of scope.
 
 Enhancing a model takes three steps:
 
@@ -1242,6 +1244,49 @@ Model Painter*. Their settings in a settings file, a saved variation or the bulk
 before then are ignored when read and left out when written again (`retired.py`); `-o model.3mf`
 on the command line says to export a `.glb` for Model Painter and stops.
 
+### The GLB Model Painter reads (Export for Model Painter)
+
+This file is the only way models get from Dark STL to Model Painter, so treat what is in it as a
+contract between the two apps. If you change anything below, change Model Painter's GLB reader as
+well (its posing of rigged models is on Model Painter's `feat/clean-pose` branch, December 2026).
+Written by `export.write_glb`, and from the app by `Service.cmd_export` with `preset: "painter"`.
+
+- **Mesh**: one mesh node (node 0), a primitive per material, `POSITION`, `NORMAL`, `TEXCOORD_0`,
+  the albedo as an embedded PNG `baseColorTexture`. Y up, in metres (glTF's unit). The mesh is the
+  model as shown, after its parts, pose, bone turns and the Clean tab's steps.
+- **Skeleton and skin**: the rig's bones are nodes in the rig's order, with their hierarchy. The rest
+  pose is **the pose the mesh is exported in**, not the game's bind pose, and the inverse bind
+  matrices are that pose's own, so the mesh shows as exported until an animation plays.
+  `JOINTS_0` and `WEIGHTS_0` hold the four heaviest weights, normalised; a vertex with no weight
+  goes to the first root. Only the **original** model has weights. An enhanced model's vertices are new, so it gets the skeleton
+  without a skin. The Clean tab's transform moves the root bones the same way it moves the mesh.
+- **Animations** (Phase 12, Dark-STL#98, the release after 0.61): the model's game animations as
+  glTF animations of the joint nodes. Each bone gets translation, rotation (quaternion x, y, z, w)
+  and scale, `LINEAR`, with times in seconds. three.js's `GLTFLoader` turns each one into an `AnimationClip`.
+  - Each frame poses the bones the same way the Pose tab does (`posing.local_pose`): bones the
+    animation doesn't move keep the game's **bind** pose, and the Clean tab's transform is applied
+    to the roots. Bone turns from the Pose tab are not baked into the animations; they are only in
+    the rest pose. Played back with the file's own skin, a frame puts the mesh where
+    `build_mesh(pose=(animation, frame))` puts it (`tests/test_painter_animations.py` checks this).
+  - Each clip has `extras.fps` (and `extras.source` when the game names a file). Frame `f` is at
+    `f / fps` seconds.
+  - Animated joint nodes store their rest pose as `translation`/`rotation`/`scale`, because glTF
+    doesn't allow `matrix` on an animated node. Without animations they keep `matrix` as before.
+  - Kept small: a track that holds still is written as one key at time 0. A bone's track that holds
+    still at the rest value in every clip is left out of all of them.
+  - At most `Service.ANIMATION_BONE_FRAMES` (1,000,000 bones x frames, about 40 MB of keys before
+    still tracks shrink). The animation the model is posed in goes first, then the rest in the game's
+    order. Animations that don't fit, or can't be read, are counted in the export result's
+    `animations_left_out`, and the Export tab says how many.
+  - Only written with a skin, so only for the original model. For an enhanced export the result has
+    `animations: 0` and an `animations_note` telling the user to export the original. A model without
+    animations writes none.
+  - The Export tab's *Include the animations, to pose it in Model Painter* checkbox (shown for animated
+    models, on by default, kept in `exportOpts.painterAnimations`) sends `animations: false` when it's
+    off. A plain GLB from *Save a file* doesn't include them unless `animations: true` is passed.
+- **Checked against**: the Khronos glTF validator (no errors or warnings) and three.js 0.170's
+  `GLTFLoader` and `AnimationMixer`, which give the same vertex positions as Dark STL to within 0.05 mm.
+
 ### Configurable models: a base and parts chosen per slot
 
 Weapons in Cyberpunk 2077, the RE Engine games and Borderlands are kept as a body and separate
@@ -1270,7 +1315,7 @@ matrix, offset, turn and scale.
 | STL (binary or ASCII) | Geometry only, Z up, millimetres by default |
 | OBJ + MTL + PNG | Geometry, UVs, one material per game material with its albedo map, Y up |
 | PLY (binary) | Geometry and normals |
-| GLB | Geometry, UVs and embedded albedo textures, Y up, in metres (glTF's unit), with the skeleton in the pose shown (0.47.0); *For Model Painter* is this, named `<model>_for_painter.glb` |
+| GLB | Geometry, UVs and embedded albedo textures, Y up, in metres (glTF's unit), with the skeleton in the pose shown (0.47.0); *For Model Painter* is this, named `<model>_for_painter.glb`, and also carries the model's animations (see The GLB Model Painter reads, below) |
 
 Units can be mm, cm, m or inches; the game's own scale is metres.
 
@@ -1400,7 +1445,15 @@ Each release's notes are in [releases/](releases/).
 | 0.60 | One model opened from a game without adding it (packed FromSoftware games unpack only that model), Export STL from the library and queue with export presets, each folder's checks and folder report, the Game setup card, time left on jobs (Phase 11) |
 | 0.61 | Check this game, model page keys, the engine started again after a crash, the daily update check, the library at 1280 px (Phase 11) |
 
-### Where things stand (2026-11-09)
+### Where things stand (2026-12-02)
+
+- **Direction (Jerred, 2026-12-02, "Clean and Pose")**: Dark STL keeps reading games, their animations
+  and Enhance. Model Painter gets Dark STL's Clean step and posing of rigged models, posed with the
+  animations Dark STL's export now carries (Phase 12). Whether Dark STL later drops its own Clean,
+  Pose or Enhance tabs, as it did Finish and Cut, waits until Model Painter's versions match them. Ask
+  Jerred before retiring any of them.
+
+### Where things stood (2026-11-09)
 
 - **Done:** Finish, Cut and the painted 3MF moved to Model Painter in 0.55.0 (Phase 8); StarCraft II
   in 0.56.0 (Phase 9, synthetic files only); Fallout 3, New Vegas, Fallout 4 and Skyrim in 0.57.0
@@ -1588,6 +1641,23 @@ The plan is in Reading id Tech 6/7/8 files above.
 - [ ] DOOM (2016) and DOOM VFR: their `.index`/`.resources`/`.patch` and the older layouts, from
       Jerred's samples (the next free version once they arrive)
 - [ ] Check each on Jerred's installs
+
+### Phase 12: Clean and Pose with Model Painter
+
+On 2026-12-02 Jerred chose to keep the two apps in step (Dark STL was the reason Model Painter was
+made) by dividing the work. Dark STL reads games and their animations, and keeps Enhance. Model
+Painter takes over cleaning a model and posing rigged models, the way it took Finish and Cut in Phase
+8. Model Painter also plans to bring over Dark STL's Mesh and Displace for its relief tools. Its
+side is built in DrFlGd/Model-Painter (branch `feat/clean-pose`).
+
+- [x] Export for Model Painter carries the model's animations, so Model Painter can pose with the
+      game's own animations (Dark-STL#98; the contract is in The GLB Model Painter reads, above)
+- [ ] Model Painter's Clean and Pose (in Model Painter: read the skeleton, skin and animations of this
+      GLB, play or pick a frame, turn bones)
+- [ ] Once Model Painter's Clean, Pose and Enhance match Dark STL's, ask Jerred whether Dark STL retires
+      its own tabs (as 0.55.0 retired Finish and Cut: `retired.py`, the Export tab as the way across)
+- [ ] Possible follow-ups, not asked for yet: choose which animations go in the GLB (all of a FromSoftware
+      player's thousands don't fit); bake bone turns into the animations too
 
 ### Phase 11: the December 2026 review
 

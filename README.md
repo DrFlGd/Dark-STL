@@ -26,8 +26,9 @@ surface detail their textures describe into real geometry.
 
 Print finishing belongs to the companion app [Model Painter](https://github.com/DrFlGd/Model-Painter):
 making a model watertight, cutting it into pieces with joints, and painting it from its textures for
-a multi-colour printer. *Export for Model Painter* on the Export tab hands a model over in one click.
-Dark STL's own Finish and Cut tabs and its painted 3MF export moved there in 0.55.0.
+a multi-colour printer. *Export for Model Painter* on the Export tab hands a model over in one click,
+with its skeleton and the game's animations, so Model Painter can pose it. Dark STL's own Finish and
+Cut tabs and its painted 3MF export moved there in 0.55.0.
 
 See [docs/PLAN.md](docs/PLAN.md) for how each step works, the file formats, and the roadmap.
 
@@ -381,7 +382,9 @@ it for Model Painter (below): those moved there in 0.55.0.
 
 - **Export for Model Painter**, at the top of the tab, writes a GLB with its textures and materials,
   and **Open in Model Painter** opens it there, to make it watertight, cut it or paint it (Dark STL
-  finds Model Painter where its installer put it, or set it in *Settings › General*).
+  finds Model Painter where its installer put it, or set it in *Settings › General*). For an animated
+  model it also carries the game's animations, so Model Painter can pose it (*Include the animations*;
+  the original model only, since an enhanced one isn't weighted to its bones).
 - **Export** writes STL, OBJ, PLY or GLB, in millimetres by default, of the original or enhanced
   model. A GLB keeps the skeleton in the pose you made, so Blender opens it posed and rigged.
 
