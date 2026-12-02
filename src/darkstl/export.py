@@ -25,8 +25,8 @@ FORMATS = {
     ".glb": "glTF binary with textures",
 }
 
-# Painted 3MF (and making models watertight, and cutting them into pieces) moved to Model Painter in 0.55.0
-PAINTED_3MF_MOVED = ("Painted 3MF moved to Model Painter: export a .glb and open it there "
+# Painted 3MF (and making models watertight, and cutting them into pieces) moved to Model Workshop in 0.55.0
+PAINTED_3MF_MOVED = ("Painted 3MF moved to Model Workshop: export a .glb and open it there "
                      "(github.com/DrFlGd/Model-Painter)")
 
 Z_UP_TO_Y_UP = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]])
@@ -45,7 +45,7 @@ class ExportOptions:
     # the mesh is bound to it, so the skeleton stands in the adjusted pose as its rest pose in Blender
     skeleton: tuple | None = None
     skin: tuple | None = None
-    # GLB with a skin: the model's animations, as the glTF's animations of the skeleton's nodes (Model Painter
+    # GLB with a skin: the model's animations, as the glTF's animations of the skeleton's nodes (Model Workshop
     # poses a model with them), see :class:`GlbAnimation`
     animations: list[GlbAnimation] = field(default_factory=list)
 

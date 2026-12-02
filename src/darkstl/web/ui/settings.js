@@ -1,5 +1,5 @@
 // Settings, in three pages (#/settings, #/settings/library, #/settings/tools):
-// General (where exports go, the previews, the look, where Model Painter is),
+// General (where exports go, the previews, the look, where Model Workshop is),
 // Library (the game folders: rescan, change game, remove, add; the app's own
 // library of collected files; the folders searched for textures a model doesn't
 // hold) and Game tools (the Oodle library Sekiro, Elden Ring and Cyberpunk files
@@ -123,16 +123,16 @@ function Engine({ part }) {
       <div><button type="button" class="ghost" onClick=${() => showInFolder(s.export_dir)}>${Icon.folder(14)} Show in folder</button></div>
     </section>
     <section class="ls-section" id="settings-painter">
-      <h2>Model Painter</h2>
-      <p class="muted">Model Painter makes models watertight, cuts them into pieces with joints and paints them for colour printing. The Export tab's <i>Export for Model Painter</i>${" "}
-        writes a GLB with the textures, and <i>Open in Model Painter</i> opens it there. Dark STL finds Model Painter where its installer or its portable
-        zip put it; if yours is somewhere else, choose its program here. Get it from${" "}<a href="https://github.com/DrFlGd/Model-Painter/releases" target="_blank" rel="noreferrer">Model Painter's releases</a>.</p>
+      <h2>Model Workshop</h2>
+      <p class="muted">Model Workshop makes models watertight, cuts them into pieces with joints and paints them for colour printing. The Export tab's <i>Export for Model Workshop</i>${" "}
+        writes a GLB with the textures, and <i>Open in Model Workshop</i> opens it there. Dark STL finds Model Workshop where its installer or its portable
+        zip put it; if yours is somewhere else, choose its program here. Get it from${" "}<a href="https://github.com/DrFlGd/Model-Painter/releases" target="_blank" rel="noreferrer">Model Workshop's releases</a>.</p>
       <p id="painter-status">${s.model_painter_found ? html`${Icon.check(14)} ${s.model_painter ? "Using" : "Found"}: <span class="note-path">${s.model_painter_found}</span>`
         : s.model_painter_missing ? html`<span class="warn-text">${s.model_painter} isn't there any more.</span>`
-        : html`<span class="muted">Not found. Exports are still saved; only Open in Model Painter needs it.</span>`}</p>
-      <${PathRow} id="painter-path" value=${s.model_painter} placeholder=${s.model_painter_found && !s.model_painter ? "Found by itself: choose another to use that" : "Model Painter.exe"} busy=${busy}
-        browse=${async (start) => { try { return (await api("pick_file", { title: "Find Model Painter", patterns: ["Model Painter (*.exe;*.app)", "All files (*.*)"], start })).path; } catch (e) { showError(e); return null; } }}
-        onSave=${(p) => save({ model_painter: p }, p ? "Saved where Model Painter is." : "Cleared: Dark STL looks for Model Painter by itself.")} />
+        : html`<span class="muted">Not found. Exports are still saved; only Open in Model Workshop needs it.</span>`}</p>
+      <${PathRow} id="painter-path" value=${s.model_painter} placeholder=${s.model_painter_found && !s.model_painter ? "Found by itself: choose another to use that" : "Model Workshop.exe"} busy=${busy}
+        browse=${async (start) => { try { return (await api("pick_file", { title: "Find Model Workshop", patterns: ["Model Workshop (*.exe;*.app)", "All files (*.*)"], start })).path; } catch (e) { showError(e); return null; } }}
+        onSave=${(p) => save({ model_painter: p }, p ? "Saved where Model Workshop is." : "Cleared: Dark STL looks for Model Workshop by itself.")} />
     </section>
     <section class="ls-section" id="settings-updates">
       <h2>Updates</h2>
@@ -253,7 +253,7 @@ function GameArchives() {
 
 /** Settings' pages: [route, id, label, what's on it]. */
 const PAGES = [
-  ["settings", "general", "General", "Exports, previews, appearance, Model Painter"],
+  ["settings", "general", "General", "Exports, previews, appearance, Model Workshop"],
   ["settings:library", "library", "Library", "Game folders, the app library, texture folders"],
   ["settings:tools", "tools", "Game tools", "Oodle, Unreal games, game archives"],
 ];

@@ -120,7 +120,7 @@ function HowItWorks() {
     <ol class="how-list">
       <li><b>Pick a model</b> in a game's library and open it to see it with its textures.</li>
       <li><b>Enhance</b> evens out its vertices to the count you choose, then raises the surface detail its textures carry.</li>
-      <li><b>Export</b> it as STL for your slicer, or OBJ, PLY or GLB; or hand it to Model Painter to make it watertight, cut it into pieces or paint it for a colour printer.</li>
+      <li><b>Export</b> it as STL for your slicer, or OBJ, PLY or GLB; or hand it to Model Workshop to make it watertight, cut it into pieces or paint it for a colour printer.</li>
     </ol>
   </section>`;
 }

@@ -1,5 +1,5 @@
-"""The For Model Painter GLB carries the model's animations: glTF animations of its skeleton's nodes (translation,
-rotation and scale per bone, LINEAR, seconds), so Model Painter can pose the model with the game's animations.
+"""The For Model Workshop GLB carries the model's animations: glTF animations of its skeleton's nodes (translation,
+rotation and scale per bone, LINEAR, seconds), so Model Workshop can pose the model with the game's animations.
 Played back with the GLB's own skin, a frame puts the mesh where Dark STL's Pose tab does."""
 
 from __future__ import annotations

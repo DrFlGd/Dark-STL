@@ -24,10 +24,10 @@ surface detail their textures describe into real geometry.
   thin parts from being pushed through themselves.
 - **Export** to STL, OBJ (with textures), PLY or GLB (posed, with its skeleton), in millimetres.
 
-Print finishing belongs to the companion app [Model Painter](https://github.com/DrFlGd/Model-Painter):
+Print finishing belongs to the companion app [Model Workshop](https://github.com/DrFlGd/Model-Painter):
 making a model watertight, cutting it into pieces with joints, and painting it from its textures for
-a multi-colour printer. *Export for Model Painter* on the Export tab hands a model over in one click,
-with its skeleton and the game's animations, so Model Painter can pose it. Dark STL's own Finish and
+a multi-colour printer. *Export for Model Workshop* on the Export tab hands a model over in one click,
+with its skeleton and the game's animations, so Model Workshop can pose it. Dark STL's own Finish and
 Cut tabs and its painted 3MF export moved there in 0.55.0.
 
 See [docs/PLAN.md](docs/PLAN.md) for how each step works, the file formats, and the roadmap.
@@ -70,7 +70,7 @@ also the command line. If the app has a problem, `%LOCALAPPDATA%\DarkSTL\cache\d
 says why.
 
 For watertight models, cutting into pieces and colour painting, install
-[Model Painter](https://github.com/DrFlGd/Model-Painter/releases) too. Dark STL finds it where its
+[Model Workshop](https://github.com/DrFlGd/Model-Painter/releases) too. Dark STL finds it where its
 installer or its portable zip put it.
 
 **From source** (any system): Python 3.10 or newer.
@@ -376,14 +376,14 @@ the buttons under its result take you on to the next.
   from again. Click **Stop** in the status bar to stop a job.
 
 To make a model watertight, cut it into pieces with joints or paint it for a colour printer, export
-it for Model Painter (below): those moved there in 0.55.0.
+it for Model Workshop (below): those moved there in 0.55.0.
 
 **Export**
 
-- **Export for Model Painter**, at the top of the tab, writes a GLB with its textures and materials,
-  and **Open in Model Painter** opens it there, to make it watertight, cut it or paint it (Dark STL
-  finds Model Painter where its installer put it, or set it in *Settings › General*). For an animated
-  model it also carries the game's animations, so Model Painter can pose it (*Include the animations*;
+- **Export for Model Workshop**, at the top of the tab, writes a GLB with its textures and materials,
+  and **Open in Model Workshop** opens it there, to make it watertight, cut it or paint it (Dark STL
+  finds Model Workshop where its installer put it, or set it in *Settings › General*). For an animated
+  model it also carries the game's animations, so Model Workshop can pose it (*Include the animations*;
   the original model only, since an enhanced one isn't weighted to its bones).
 - **Export** writes STL, OBJ, PLY or GLB, in millimetres by default, of the original or enhanced
   model. A GLB keeps the skeleton in the pose you made, so Blender opens it posed and rigged.
@@ -395,7 +395,7 @@ darkstl scan "D:/Games/DARK SOULS III/Game"              # list models by game a
 darkstl info parts/wp_a_0210.partsbnd.dcx                # models, parts, materials, textures
 darkstl textures parts/wp_a_0210.partsbnd.dcx -o tex/    # save every texture as PNG
 darkstl export parts/wp_a_0210.partsbnd.dcx -o grip.obj  # original model with textures
-darkstl export chr/c2010.chrbnd.dcx -o c2010.glb       # with its textures, for Model Painter
+darkstl export chr/c2010.chrbnd.dcx -o c2010.glb       # with its textures, for Model Workshop
 darkstl enhance parts/wp_a_0210.partsbnd.dcx -o grip.stl -n 2000000
 darkstl enhance chr/c2010.chrbnd.dcx -o c2010.stl -n 4000000 --strength 1.5 --save-heights heights/
 darkstl export chr/c2010.chrbnd.dcx -o c2010.stl --clean hidden-parts --clean sheets:0.5 --clean height:150
@@ -411,7 +411,7 @@ opengl|directx` if the relief comes out inverted, `--max-mm` to clamp displaceme
 `hidden-faces:2`, `sheets:0.5`, `holes:5`, `duplicates`, `weld:0.01`, `normals`, `height:150` or `scale:0.1`,
 `rotate:0,0,90`, `mirror:x`, `floor`), and `--variant WP_A_0402_1.flver` to pick a model in a
 file that holds several (see `info`). Run `darkstl <command> -h` for all. Making a model watertight,
-cutting it into pieces and painting a 3MF are done in Model Painter: export a `.glb` and open it
+cutting it into pieces and painting a 3MF are done in Model Workshop: export a `.glb` and open it
 there (`-o model.3mf` says so and stops).
 
 ## Development

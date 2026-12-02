@@ -63,7 +63,7 @@ class Config:
     oodle: str = ""
     export_dir: str = ""
     library_dir: str = ""  # where collected copies of game files go (empty: the app's own folder)
-    model_painter: str = ""  # Model Painter's program, to open exports in (empty: found by itself, painter.py)
+    model_painter: str = ""  # Model Workshop's program, to open exports in (empty: found by itself, painter.py)
     prefs: dict = field(default_factory=dict)  # the page's own preferences
     posed_previews: bool = True  # draw characters' previews in a resting frame of an idle animation
     check_updates: bool = True  # look once a day for a newer release on GitHub (update.py)
@@ -87,7 +87,7 @@ class Config:
         cfg.check_updates = bool(cfg.check_updates)
         cfg.opened = [o for o in cfg.opened if isinstance(o, dict) and o.get("path")][:OPENED] \
             if isinstance(cfg.opened, list) else []
-        # what Finish, Cut and the painted 3MF kept (moved to Model Painter in 0.55.0): ignored, and gone once saved
+        # what Finish, Cut and the painted 3MF kept (moved to Model Workshop in 0.55.0): ignored, and gone once saved
         cfg.prefs = retired.prefs(cfg.prefs)
         last = cfg.last_enhance if isinstance(cfg.last_enhance, dict) else {}
         cfg.last_enhance = {str(game): retired.settings(s) for game, s in last.items() if isinstance(s, dict)}

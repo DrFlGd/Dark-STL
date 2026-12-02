@@ -5,7 +5,7 @@
 // attached to a bone), Clean (parts left out, hidden parts and faces,
 // thin sheets and faces picked in the 3D view removed, repairs, print height and placement: clean.js), Mesh (step 1: the vertices
 // evened out to a count), Displace (step 2: the vertices pushed by the textures'
-// detail) and Export (a file, or a GLB handed to Model Painter, which makes it watertight, cuts it into pieces and
+// detail) and Export (a file, or a GLB handed to Model Workshop, which makes it watertight, cuts it into pieces and
 // paints it for printing: Dark STL's own Finish and Cut tabs moved there in 0.55.0) tabs. A file holding several
 // models (a weapon and its sheath) gets a switch between them in the command bar. A configurable model (a weapon and the parts that
 // fit it) has a Configure tab first, to choose its parts (configure.js).
@@ -1437,7 +1437,7 @@ function DisplaceTab({ m, args, stats, s, set, run, setRun, call, sendSettings, 
         <span class="muted" title="One texture pixel covers this much of the model">${f.texel_mm.toFixed(2)} mm/px${gameMm(f.texel_mm, printScale)}</span></li>`)}</ul>` : null}
       ${result.warnings.map((w, i) => html`<p class="insp-note" key=${i}>${w}</p>`)}
       ${result.displaced !== false ? html`<${NextStep} id="displace-next" steps=${[
-        { tab: "export", label: "Export", title: "Write the enhanced model to a file, or hand it to Model Painter to make it watertight, cut it or paint it" }]} />` : null}
+        { tab: "export", label: "Export", title: "Write the enhanced model to a file, or hand it to Model Workshop to make it watertight, cut it or paint it" }]} />` : null}
     </section>` : null}
     <${Variations} m=${m} result=${result} run=${run} setRun=${setRun} variation=${variation} />
   </div>`;
@@ -1514,8 +1514,8 @@ export function shortPath(p) {
   return parts.length > 2 ? `…${sep}${parts.slice(-2).join(sep)}` : p;
 }
 
-/** Export: the model the 3D view shows (its Show picker) in one click as a GLB for Model Painter, which the app opens
- *  there when it knows where Model Painter is (Settings): Model Painter makes it watertight, cuts it into pieces and
+/** Export: the model the 3D view shows (its Show picker) in one click as a GLB for Model Workshop, which the app opens
+ *  there when it knows where Model Workshop is (Settings): Model Workshop makes it watertight, cuts it into pieces and
  *  paints it for a colour printer (Dark STL's Finish and Cut tabs and its painted 3MF moved there in 0.55.0). Or as
  *  STL, OBJ, PLY or GLB, in a folder. */
 function ExportTab({ m, args, result, which, pose, posed, call, stats, printScale = 1, run = null }) {
@@ -1525,7 +1525,7 @@ function ExportTab({ m, args, result, which, pose, posed, call, stats, printScal
   const [name, setName] = useState("");
   const [folder, setFolder] = useState(o.folder);
   const [editing, setEditing] = useState(false); // the folder box shows the whole path while it's being edited
-  const [where, setWhere] = useState({ fallback: "", painter: null }); // Settings' export folder, and Model Painter when it's found
+  const [where, setWhere] = useState({ fallback: "", painter: null }); // Settings' export folder, and Model Workshop when it's found
   const [busy, setBusy] = useState(null); // "file" | "painter": the export running
   const [done, setDone] = useState(null);
   const [opening, setOpening] = useState(false);
@@ -1553,14 +1553,14 @@ function ExportTab({ m, args, result, which, pose, posed, call, stats, printScal
   };
   const usePreset = (p) => set({ format: p.format, units: p.units, textures: p.textures });
   const dropPreset = (p) => setPref({ exportPresets: presets.filter((x) => x.name !== p.name) });
-  /** `preset`: "painter" for Model Painter's GLB (textures and materials, Y up, <model>_for_painter.glb), else the settings below. */
+  /** `preset`: "painter" for Model Workshop's GLB (textures and materials, Y up, <model>_for_workshop.glb), else the settings below. */
   const go = async (preset) => {
     setBusy(preset || "file"); setError(null); setDone(null);
     const named = name.trim() || (preset ? `${base}${poseSuffix(pose, posed)}` : auto);
     try {
       const { job } = await call("export", { sid: m.sid, which, ...args.json, folder: folder || null, name: named,
         ...(preset ? { preset, animations: !!o.painterAnimations } : { format, units: o.units, textures: o.textures }) });
-      const r = await followJob(job, `Exporting ${named}${preset ? "_for_painter.glb" : format}`);
+      const r = await followJob(job, `Exporting ${named}${preset ? "_for_workshop.glb" : format}`);
       setDone({ ...r, preset: preset || null });
     } catch (e) { if (e.stopped) toast("Stopped exporting"); else setError({ text: msg(e), at: preset ? "painter" : "file" }); }
     setBusy(null);
@@ -1569,37 +1569,37 @@ function ExportTab({ m, args, result, which, pose, posed, call, stats, printScal
     setOpening(true); setError(null);
     try {
       await api("painter_open", { path: done.path });
-      toast(`Opening ${done.path.split(/[\\/]/).pop()} in Model Painter`);
+      toast(`Opening ${done.path.split(/[\\/]/).pop()} in Model Workshop`);
     } catch (e) { setError({ text: msg(e), at: done.preset ? "painter" : "file" }); }
     setOpening(false);
   };
-  const painterHint = html`<small class="muted painter-hint" id="painter-hint">Model Painter isn't set up here, so the file is only saved.
-    Install it from <a href="https://github.com/DrFlGd/Model-Painter/releases" target="_blank" rel="noreferrer">its releases</a>, or say where it is in <a href="#/settings">Settings › General › Model Painter</a>.</small>`;
+  const painterHint = html`<small class="muted painter-hint" id="painter-hint">Model Workshop isn't set up here, so the file is only saved.
+    Install it from <a href="https://github.com/DrFlGd/Model-Painter/releases" target="_blank" rel="noreferrer">its releases</a>, or say where it is in <a href="#/settings">Settings › General › Model Workshop</a>.</small>`;
   const errorNote = (at) => (error?.at === at ? html`<p class="warn-note" role="alert" id="export-error">${error.text}</p>` : null);
   const fileName = done ? done.path.split(/[\\/]/).pop() : "";
-  // what comes next: Model Painter (the main step after its own GLB), and the file in its folder
+  // what comes next: Model Workshop (the main step after its own GLB), and the file in its folder
   const animText = done?.animations ? ` · ${done.animations} animation${done.animations === 1 ? "" : "s"}` : "";
   const doneBox = done ? html`<div class="export-done" id="export-done" role="status" data-preset=${done.preset}><p><b>Saved</b> ${fileName} <span class="muted">· ${bytesText(done.bytes)}${animText}</span></p>
       <p class="note-path muted" title=${done.path}>${shortPath(done.path)}</p>
       ${done.animations_left_out ? html`<p class="muted small" id="export-anims-left">${done.animations_left_out} more animation${done.animations_left_out === 1 ? " was" : "s were"} left out to keep the file a workable size${done.animations ? "; the one it's posed in comes first" : ""}.</p>` : null}
       ${done.animations_note ? html`<p class="info-note small" id="export-anims-note">${done.animations_note}</p>` : null}
       <${NextStep} id="export-next" steps=${[
-        ...(where.painter ? [{ id: "painter-open", label: opening ? "Opening…" : "Open in Model Painter", icon: "external", ghost: !done.preset, disabled: opening,
-          title: `Open ${fileName} in Model Painter (${where.painter}) to make it watertight, cut it into pieces or paint it for printing`, run: openInPainter }] : []),
+        ...(where.painter ? [{ id: "painter-open", label: opening ? "Opening…" : "Open in Model Workshop", icon: "external", ghost: !done.preset, disabled: opening,
+          title: `Open ${fileName} in Model Workshop (${where.painter}) to make it watertight, cut it into pieces or paint it for printing`, run: openInPainter }] : []),
         { id: "export-show", label: "Show in folder", icon: "folder", ghost: true, title: "Show the file in its folder", run: () => showInFolder(done.path) }]} />
       ${!where.painter && done.preset ? painterHint : null}</div>` : null;
   return html`<div class="tab-pad" id="export-tab">
     <${WorkingOn} id="export-working" which=${which} note=${which === "original" && !result ? "Make the enhanced model first (Mesh or Displace tab) to export the detailed version." : null} />
     ${run && ["mesh", "displace"].includes(run.kind) ? html`<p class="info-note small" id="export-while-enhancing">The model is being enhanced now. Export
       ${result ? "exports the enhanced model shown until then; export again once it's done for the new one" : "exports the original until it's done"}.</p>` : null}
-    <section class="insp-section" id="export-painter"><h3>For Model Painter</h3>
-      <p id="painter-why">To make it watertight, cut it into pieces or paint it for a colour printer, export it for Model Painter.</p>
-      <p class="muted">A GLB with the textures and materials, Y up, named <b>${name.trim() || `${base}${poseSuffix(pose, posed)}`}_for_painter.glb</b>.</p>
-      ${m.animated ? html`<label class="check-row" title="The game's animations in the GLB, played on its skeleton, so Model Painter can pose the model with them (the original model only: its mesh is weighted to the bones)">
+    <section class="insp-section" id="export-painter"><h3>For Model Workshop</h3>
+      <p id="painter-why">To make it watertight, cut it into pieces or paint it for a colour printer, export it for Model Workshop.</p>
+      <p class="muted">A GLB with the textures and materials, Y up, named <b>${name.trim() || `${base}${poseSuffix(pose, posed)}`}_for_workshop.glb</b>.</p>
+      ${m.animated ? html`<label class="check-row" title="The game's animations in the GLB, played on its skeleton, so Model Workshop can pose the model with them (the original model only: its mesh is weighted to the bones)">
         <input type="checkbox" id="export-painter-anims" checked=${!!o.painterAnimations} onChange=${(e) => set({ painterAnimations: e.target.checked })} />
-        <span>Include the animations, to pose it in Model Painter</span></label>` : null}
+        <span>Include the animations, to pose it in Model Workshop</span></label>` : null}
       <div class="insp-actions"><button type="button" class="primary" id="export-painter-run" disabled=${!!busy}
-        title="Export the model shown as a GLB for Model Painter" onClick=${() => go("painter")}>${Icon.download(15)} ${busy === "painter" ? "Exporting…" : "Export for Model Painter"}</button></div>
+        title="Export the model shown as a GLB for Model Workshop" onClick=${() => go("painter")}>${Icon.download(15)} ${busy === "painter" ? "Exporting…" : "Export for Model Workshop"}</button></div>
       ${!where.painter && !done?.preset ? painterHint : null}
       ${errorNote("painter")}
       ${done?.preset ? doneBox : null}
@@ -1633,7 +1633,7 @@ function ExportTab({ m, args, result, which, pose, posed, call, stats, printScal
     ${errorNote("file")}
     ${done && !done.preset ? doneBox : null}
     <p class="muted export-note">STL and PLY are written Z-up, as slicers expect; OBJ and GLB Y-up. Game models often aren't watertight:
-      Model Painter makes them so (above), or check them in your slicer.</p>
+      Model Workshop makes them so (above), or check them in your slicer.</p>
     </section>
   </div>`;
 }

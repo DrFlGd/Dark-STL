@@ -119,7 +119,7 @@ def _sentence(text: str) -> str:
 
 class Host:
     """What the window around the page can do: native dialogs, showing files, starting another app with a file.
-    Overridden by desktop.py. (The desktop app's window answers the dialogs and starts Model Painter itself:
+    Overridden by desktop.py. (The desktop app's window answers the dialogs and starts Model Workshop itself:
     desktop/src/main.rs.)"""
 
     dialogs = False
@@ -134,7 +134,7 @@ class Host:
         reveal(path)
 
     def open_with(self, program: str, path: str) -> None:
-        """Start another app (Model Painter) with a file, on its own."""
+        """Start another app (Model Workshop) with a file, on its own."""
         painter.launch(program, path)
 
 
@@ -688,7 +688,7 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         return {"path": str(folder)}
 
     def _painter_settings(self) -> dict:
-        """Where Model Painter is: as set in Settings, and as found (the one set, else where it's installed)."""
+        """Where Model Workshop is: as set in Settings, and as found (the one set, else where it's installed)."""
         set_to = self.config.model_painter
         found = painter.find(set_to)
         return {"model_painter": set_to, "model_painter_found": str(found) if found else None,
@@ -774,7 +774,7 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         if "model_painter" in args:
             path = str(args["model_painter"] or "").strip().strip('"')
             if path and painter.find(path) is None:
-                raise AppError(f"There is no program at {path}: choose Model Painter.exe where Model Painter is "
+                raise AppError(f"There is no program at {path}: choose Model Workshop.exe where Model Workshop is "
                                "installed.")
             self.config.model_painter = path
         if "check_updates" in args:  # the daily look for a newer release (update.py)
@@ -942,25 +942,25 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         return {"path": str(where)}
 
     def cmd_painter_target(self, args: dict) -> dict:
-        """The program and file for Open in Model Painter: Model Painter where Settings says (or where it's
+        """The program and file for Open in Model Workshop: Model Workshop where Settings says (or where it's
         installed) and the exported file, checked. The desktop app's window starts it (desktop/src/main.rs)."""
         path = Path(str(args.get("path") or ""))
         if not str(path) or not path.is_file():
             raise AppError(f"{path.name or 'That file'} isn't there any more: export it again.")
         exe = painter.find(self.config.model_painter)
         if exe is None:
-            raise AppError("Model Painter wasn't found. Install it (github.com/DrFlGd/Model-Painter), or say where it "
-                           "is in Settings › Model Painter.")
+            raise AppError("Model Workshop wasn't found. Install it (github.com/DrFlGd/Model-Painter), or say where it "
+                           "is in Settings › Model Workshop.")
         return {"exe": str(exe), "path": str(path)}
 
     def cmd_painter_open(self, args: dict) -> dict:
-        """Open an exported model in Model Painter (``darkstl gui`` and the local server; the desktop app's window
+        """Open an exported model in Model Workshop (``darkstl gui`` and the local server; the desktop app's window
         answers this itself)."""
         target = self.cmd_painter_target(args)
         try:
             self.host.open_with(target["exe"], target["path"])
         except OSError as exc:
-            raise AppError(f"Model Painter didn't start ({target['exe']}: {exc}).") from None
+            raise AppError(f"Model Workshop didn't start ({target['exe']}: {exc}).") from None
         return target
 
     def cmd_job(self, args: dict) -> dict:
@@ -3832,7 +3832,7 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
             return None
         return variations.thumb_of(folder, str(args.get("id") or ""))
 
-    PRESETS = {"painter": "For Model Painter"}  # one-click exports: what each writes is set in cmd_export
+    PRESETS = {"painter": "For Model Workshop"}  # one-click exports: what each writes is set in cmd_export
     # what a GLB keeps of a model's animations at most, in bones times frames (about 40 MB of keys before the
     # tracks that hold still are cut down to one key): the animation posed first, then the rest in the game's order
     ANIMATION_BONE_FRAMES = 1_000_000
@@ -3840,9 +3840,9 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
     def cmd_export(self, args: dict) -> dict:
         """Export the model shown (``which``: original or enhanced) in a ``format`` and ``units``, or as a
         ``preset``: "painter" writes a GLB with the textures and materials (Y up, in metres as glTF is), named
-        ``<name>_for_painter.glb``, for Model Painter, which makes it watertight, cuts it and paints it. Its
+        ``<name>_for_workshop.glb``, for Model Workshop, which makes it watertight, cuts it and paints it. Its
         skeleton comes with it, and the model's animations (``animations``: false leaves them out; a plain GLB
-        takes them when it's true), so Model Painter can pose it: only the original model, whose mesh is weighted
+        takes them when it's true), so Model Workshop can pose it: only the original model, whose mesh is weighted
         to its bones, can take them."""
         session = self._session(args)
         which = str(args.get("which") or "enhanced")
@@ -3870,7 +3870,7 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         folder = Path(args.get("folder") or self.config.export_folder)
         base = _safe_name(str(args.get("name") or Path(session.model.variant or session.model.name).stem))
         if preset == "painter":
-            base += "_for_painter"
+            base += "_for_workshop"
         model = session.model
         with_animations = ext == ".glb" and bool(args.get("animations", preset == "painter"))
 
@@ -4094,9 +4094,9 @@ def _parse_lists(args: dict) -> dict:
 
 def _shown_kind(which: str) -> None:
     """Refuses a model the 3D view no longer shows: the Finished model and the Pieces went with Finish and Cut
-    (moved to Model Painter in 0.55.0)."""
+    (moved to Model Workshop in 0.55.0)."""
     if which in ("finished", "pieces"):
-        raise AppError("Finish and Cut moved to Model Painter: export the Original or Enhanced model for Model "
+        raise AppError("Finish and Cut moved to Model Workshop: export the Original or Enhanced model for Model "
                        "Painter (Export tab) to make it watertight or cut it there.")
     if which not in ("original", "enhanced"):
         raise AppError(f"There's no '{which}' model: show the Original or Enhanced model.")
