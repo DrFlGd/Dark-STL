@@ -24,7 +24,7 @@ export function About() {
         <li><b>Even out the vertices.</b> Game models put few vertices on large flat areas and many on small details. Dark STL spreads the number of vertices you choose evenly over the surface, so detail can go anywhere.</li>
         <li><b>Raise the texture detail.</b> The game paints fine relief (scratches, engravings, stitching, scales) into its normal maps. Dark STL turns that into height and moves each vertex by it.</li>
       </ol>
-      <p>Then it exports STL for your slicer, or OBJ, PLY or GLB. To make a model watertight, cut it into pieces or paint it for a colour printer, it hands the model to ${link("https://github.com/DrFlGd/Model-Painter", "Model Painter")} (Export › Export for Model Painter).</p>
+      <p>Then it exports STL for your slicer, or OBJ, PLY or GLB. To make a model watertight, cut it into pieces or paint it for a colour printer, it hands the model to ${link("https://github.com/DrFlGd/Model-Painter", "Model Workshop")} (Export › Export for Model Workshop).</p>
     </section>
     <section class="ls-section">
       <h2>Games and files</h2>

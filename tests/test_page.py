@@ -366,7 +366,7 @@ def test_settings_and_themes(page, app, weapon_dir):  # noqa: F811
     assert page.locator("#settings-nav [data-page]").all_inner_texts()[0].startswith("General")
     for section in ("#settings-exports", "#settings-previews", "#settings-look", "#settings-painter"):
         page.wait_for_selector(section)
-    assert "Export for Model Painter writes a GLB" in page.text_content("#settings-painter")  # the space after </i> is kept
+    assert "Export for Model Workshop writes a GLB" in page.text_content("#settings-painter")  # the space after </i> is kept
     assert page.locator("#settings-games").count() == 0 and page.locator("#settings-oodle").count() == 0
     page.click('#settings-nav [data-page="tools"]')
     for section in ("#settings-oodle", "#settings-unreal", "#settings-archives"):
@@ -715,9 +715,9 @@ def test_clean_a_model_up_step_by_step(page, app, tmp_path):
 
 def test_the_model_page_reads_in_the_order_the_work_happens(browser, app, weapon_dir, tmp_path):  # noqa: F811
     """On a 1280 x 720 window: the rail's tabs in their groups (Edit is Clean, Mesh, Displace: Finish and Cut moved to
-    Model Painter), one place to choose the model worked on (Original or Enhanced), explanations folded once a tab's
+    Model Workshop), one place to choose the model worked on (Original or Enhanced), explanations folded once a tab's
     job has run, the Next strip, toasts clear of the footer, the game's tree folded beside the model, and the Export
-    tab, which leads with the handoff to Model Painter (a stand-in program that writes down what it was started
+    tab, which leads with the handoff to Model Workshop (a stand-in program that writes down what it was started
     with)."""
     from darkstl.app import painter
 
@@ -806,18 +806,18 @@ def test_the_model_page_reads_in_the_order_the_work_happens(browser, app, weapon
     page.wait_for_selector('#export-working[data-which="original"]')
     page.click('#show-which [data-value="enhanced"]')
     page.wait_for_selector('#export-working[data-which="enhanced"]')
-    # it leads with For Model Painter, which says where watertight, cutting and painting are now; then Save a file
+    # it leads with For Model Workshop, which says where watertight, cutting and painting are now; then Save a file
     sections = page.eval_on_selector_all("#export-tab > section", "els => els.map((e) => e.id)")
     assert sections == ["export-painter", "export-file"]
     assert page.inner_text("#painter-why") == ("To make it watertight, cut it into pieces or paint it for a colour printer, "
-                                               "export it for Model Painter.")
+                                               "export it for Model Workshop.")
     formats = page.eval_on_selector_all("#export-format option", "els => els.map((e) => e.value)")
     assert formats == [".stl", ".obj", ".ply", ".glb"]
     assert page.locator("#export-lay-flat, #paint-summary").count() == 0
     if shots:
         page.screenshot(path=os.path.join(shots, "export-tab-1280.png"))
 
-    # Export: the folder shown short, edited whole; the For Model Painter preset; then Open in Model Painter
+    # Export: the folder shown short, edited whole; the For Model Workshop preset; then Open in Model Workshop
     out = tmp_path / "exports" / "for printing" / "weapons"
     page.fill("#export-folder", str(out))
     page.press("#export-folder", "Tab")
@@ -828,35 +828,35 @@ def test_the_model_page_reads_in_the_order_the_work_happens(browser, app, weapon
     page.press("#export-folder", "Tab")
     page.click("#export-painter-run")
     page.wait_for_selector('#export-done[data-preset="painter"]', timeout=60000)
-    assert (out / "WP_A_0300_for_painter.glb").read_bytes()[:4] == b"glTF"
-    if not painter.find(""):  # (unless this computer has Model Painter)
+    assert (out / "WP_A_0300_for_workshop.glb").read_bytes()[:4] == b"glTF"
+    if not painter.find(""):  # (unless this computer has Model Workshop)
         assert page.locator("#painter-open").count() == 0 and page.locator("#painter-hint").count() == 1
     if shots:
         page.screenshot(path=os.path.join(shots, "export-1280.png"))
-    # Model Painter set in Settings (here a stand-in that writes down the file it was started with)
+    # Model Workshop set in Settings (here a stand-in that writes down the file it was started with)
     said = tmp_path / "said.txt"
-    stub = tmp_path / "Model Painter" / ("Model Painter.cmd" if os.name == "nt" else "Model Painter")
+    stub = tmp_path / "Model Workshop" / ("Model Workshop.cmd" if os.name == "nt" else "Model Workshop")
     stub.parent.mkdir()
     stub.write_text(f'@echo %~1> "{said}"\n' if os.name == "nt" else f'#!/bin/sh\nprintf "%s" "$1" > "{said}"\n')
     stub.chmod(0o755)
     app.service.call("settings_set", {"model_painter": str(stub)})
     page.click("#rail-mesh")
-    page.click("#rail-export")  # (the tab reads where Model Painter is as it opens)
+    page.click("#rail-export")  # (the tab reads where Model Workshop is as it opens)
     page.click("#export-painter-run")
     page.wait_for_selector("#painter-open", timeout=60000)
     assert page.locator("#painter-hint").count() == 0
-    # the Next strip after the export: Open in Model Painter first (the main step), Show in folder beside it
+    # the Next strip after the export: Open in Model Workshop first (the main step), Show in folder beside it
     nexts = page.eval_on_selector_all("#export-next button", "els => els.map((e) => [e.id, e.classList.contains('primary')])")
     assert nexts == [["painter-open", True], ["export-show", False]]
     if shots:
         page.screenshot(path=os.path.join(shots, "export-painter-1280.png"))
     page.click("#painter-open")
-    page.wait_for_selector("#toast:not([hidden]):has-text('Opening WP_A_0300_for_painter')")
+    page.wait_for_selector("#toast:not([hidden]):has-text('Opening WP_A_0300_for_workshop')")
     for _ in range(200):
         if said.exists() and said.read_text().strip():
             break
         page.wait_for_timeout(50)
-    assert said.read_text().strip() == str(out / "WP_A_0300_for_painter (2).glb")
+    assert said.read_text().strip() == str(out / "WP_A_0300_for_workshop (2).glb")
 
     # back to the game's models: its tree as it was; folded again beside a model, unless opened there by hand
     page.click("#mp-back")
@@ -1701,3 +1701,38 @@ def test_first_run_offers_a_tile_for_each_game(page, app):
     page.click('#first-games [data-game="Cyberpunk 2077"]')
     page.wait_for_selector("#add-folder-dialog")
     assert page.input_value("#folder-game") == "Cyberpunk 2077"
+
+
+def test_the_painter_export_takes_the_animations(page, app, game, tmp_path):  # noqa: F811
+    """An animated model's For Model Workshop export offers its animations (on unless turned off), and says how
+    many went into the GLB."""
+    from test_app import wait
+
+    wait(app.service, app.service.call("folder_add", {"path": str(game)})["job"])
+    items = {i["stem"]: i for i in app.service.call("models_query", {"game": "Dark Souls III", "limit": 100})["items"]}
+    page.goto(app.url + f"#/model/{items['c2000']['id']}")
+    page.reload()  # the game was added behind the page's back
+    page.wait_for_selector("#stage-canvas:not([data-loading])", timeout=30000)
+    page.click("#rail-export")
+    page.wait_for_selector("#export-painter-anims")
+    assert page.is_checked("#export-painter-anims")
+    out = tmp_path / "exports"
+    page.fill("#export-folder", str(out))
+    page.press("#export-folder", "Tab")
+    page.click("#export-painter-run")
+    page.wait_for_selector('#export-done[data-preset="painter"]', timeout=60000)
+    assert "2 animations" in page.inner_text("#export-done")
+    # turned off, the GLB keeps to the skeleton
+    page.uncheck("#export-painter-anims")
+    page.click("#export-painter-run")
+    page.wait_for_function("(() => { const d = document.querySelector('#export-done');"
+                           " return d && !d.textContent.includes('animation'); })()", timeout=60000)
+    glbs = sorted(out.glob("*_for_workshop*.glb"), key=lambda f: f.stat().st_mtime)
+    assert len(glbs) == 2 and b'"animations"' not in glbs[-1].read_bytes()[:20000] and b'"animations"' in glbs[0].read_bytes()[:20000]
+    # a model without animations doesn't offer them
+    page.goto(app.url + f"#/model/{items['c2001']['id']}")
+    page.wait_for_selector("#stage-canvas:not([data-loading])", timeout=30000)
+    if page.get_attribute("#rail-export", "aria-pressed") != "true":
+        page.click("#rail-export")
+    page.wait_for_selector("#export-painter-run")
+    assert page.locator("#export-painter-anims").count() == 0

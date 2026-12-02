@@ -39,7 +39,8 @@ from .. import posing
 from .. import retired
 from .. import variations
 from ..errors import FormatError
-from ..export import FORMATS, PAINTED_3MF_MOVED, ExportOptions, export_mesh
+from ..export import (FORMATS, PAINTED_3MF_MOVED, ExportOptions, GlbAnimation, MaterialMaps, bake_animation, export_mesh,
+                      gltf_normal_map, height_picture)
 from ..geometry.mesh import TriMesh
 from ..library import OTHER_MODELS, Library, Snapshot, detect_game, folder_relation, known_games
 from ..library_collections import Collections
@@ -119,7 +120,7 @@ def _sentence(text: str) -> str:
 
 class Host:
     """What the window around the page can do: native dialogs, showing files, starting another app with a file.
-    Overridden by desktop.py. (The desktop app's window answers the dialogs and starts Model Painter itself:
+    Overridden by desktop.py. (The desktop app's window answers the dialogs and starts Model Workshop itself:
     desktop/src/main.rs.)"""
 
     dialogs = False
@@ -134,7 +135,7 @@ class Host:
         reveal(path)
 
     def open_with(self, program: str, path: str) -> None:
-        """Start another app (Model Painter) with a file, on its own."""
+        """Start another app (Model Workshop) with a file, on its own."""
         painter.launch(program, path)
 
 
@@ -689,7 +690,7 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         return {"path": str(folder)}
 
     def _painter_settings(self) -> dict:
-        """Where Model Painter is: as set in Settings, and as found (the one set, else where it's installed)."""
+        """Where Model Workshop is: as set in Settings, and as found (the one set, else where it's installed)."""
         set_to = self.config.model_painter
         found = painter.find(set_to)
         return {"model_painter": set_to, "model_painter_found": str(found) if found else None,
@@ -775,7 +776,7 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         if "model_painter" in args:
             path = str(args["model_painter"] or "").strip().strip('"')
             if path and painter.find(path) is None:
-                raise AppError(f"There is no program at {path}: choose Model Painter.exe where Model Painter is "
+                raise AppError(f"There is no program at {path}: choose Model Workshop.exe where Model Workshop is "
                                "installed.")
             self.config.model_painter = path
         if "check_updates" in args:  # the daily look for a newer release (update.py)
@@ -943,25 +944,25 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         return {"path": str(where)}
 
     def cmd_painter_target(self, args: dict) -> dict:
-        """The program and file for Open in Model Painter: Model Painter where Settings says (or where it's
+        """The program and file for Open in Model Workshop: Model Workshop where Settings says (or where it's
         installed) and the exported file, checked. The desktop app's window starts it (desktop/src/main.rs)."""
         path = Path(str(args.get("path") or ""))
         if not str(path) or not path.is_file():
             raise AppError(f"{path.name or 'That file'} isn't there any more: export it again.")
         exe = painter.find(self.config.model_painter)
         if exe is None:
-            raise AppError("Model Painter wasn't found. Install it (github.com/DrFlGd/Model-Painter), or say where it "
-                           "is in Settings › Model Painter.")
+            raise AppError("Model Workshop wasn't found. Install it (github.com/DrFlGd/Model-Painter), or say where it "
+                           "is in Settings › Model Workshop.")
         return {"exe": str(exe), "path": str(path)}
 
     def cmd_painter_open(self, args: dict) -> dict:
-        """Open an exported model in Model Painter (``darkstl gui`` and the local server; the desktop app's window
+        """Open an exported model in Model Workshop (``darkstl gui`` and the local server; the desktop app's window
         answers this itself)."""
         target = self.cmd_painter_target(args)
         try:
             self.host.open_with(target["exe"], target["path"])
         except OSError as exc:
-            raise AppError(f"Model Painter didn't start ({target['exe']}: {exc}).") from None
+            raise AppError(f"Model Workshop didn't start ({target['exe']}: {exc}).") from None
         return target
 
     def cmd_job(self, args: dict) -> dict:
@@ -4096,12 +4097,19 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
             return None
         return variations.thumb_of(folder, str(args.get("id") or ""))
 
-    PRESETS = {"painter": "For Model Painter"}  # one-click exports: what each writes is set in cmd_export
+    PRESETS = {"painter": "For Model Workshop"}  # one-click exports: what each writes is set in cmd_export
+    # what a GLB keeps of a model's animations at most: every one, up to this many bytes of keys (after the
+    # tracks that hold still are cut down to one key), the animation posed first, then the rest in the game's
+    # order; a GLB can't pass 4 GB, and Model Workshop reads it whole into memory
+    ANIMATION_BYTES = 1 << 30
 
     def cmd_export(self, args: dict) -> dict:
         """Export the model shown (``which``: original or enhanced) in a ``format`` and ``units``, or as a
         ``preset``: "painter" writes a GLB with the textures and materials (Y up, in metres as glTF is), named
-        ``<name>_for_painter.glb``, for Model Painter, which makes it watertight, cuts it and paints it."""
+        ``<name>_for_workshop.glb``, for Model Workshop, which makes it watertight, cuts it and paints it. Its
+        skeleton comes with it, and the model's animations (``animations``: false leaves them out; a plain GLB
+        takes them when it's true), so Model Workshop can pose it: only the original model, whose mesh is weighted
+        to its bones, can take them."""
         session = self._session(args)
         which = str(args.get("which") or "enhanced")
         preset = str(args.get("preset") or "")
@@ -4128,19 +4136,34 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         folder = Path(args.get("folder") or self.config.export_folder)
         base = _safe_name(str(args.get("name") or Path(session.model.variant or session.model.name).stem))
         if preset == "painter":
-            base += "_for_painter"
+            base += "_for_workshop"
         model = session.model
+        with_animations = ext == ".glb" and bool(args.get("animations", preset == "painter"))
 
         def run(job: Job):
             opts = ExportOptions(scale=scale, material_names=[m.name for m in model.materials], progress=job.report)
             if args.get("textures", True) and ext in (".obj", ".glb"):
                 opts.textures = _albedo(model, mesh)
+            if preset == "painter":  # Model Workshop's interchange format: every texture role, and its marker
+                job.report(0.05, "Normal and height maps")
+                opts.maps = _material_maps(model, mesh)
+                opts.interchange, opts.generator = True, f"Dark STL {__version__}"
+                opts.print_size = _print_sized(session, which, args)
             out_mesh = mesh
+            out = {}
             if ext == ".glb":  # the skeleton too, standing in the pose the mesh is in
-                out_mesh, opts.skeleton, opts.skin = self._export_skeleton(session, which, args, mesh)
-            job.report(0.2, "Writing")
+                out_mesh, opts.skeleton, opts.skin, affine = self._export_skeleton(session, which, args, mesh)
+                if with_animations and opts.skin is not None:
+                    opts.animations, left_out = self._export_animations(session, args, affine, job, scale / 1000.0)
+                    out = {"animations": len(opts.animations), "animations_left_out": left_out}
+                elif with_animations and model.animations is not None:
+                    out = {"animations": 0, "animations_note": "The enhanced model's vertices are new, so they aren't "
+                           "weighted to its bones: export the original to pose it with the game's animations."
+                           if which == "enhanced" else "Its mesh isn't weighted to its bones, so it can't take the "
+                           "animations."}
+            job.report(0.8, "Writing")
             path = export_mesh(out_mesh, _free_name(folder / f"{base}{ext}"), opts)
-            return {"path": str(path), "bytes": path.stat().st_size}
+            return {"path": str(path), "bytes": path.stat().st_size, **out}
 
         return {"job": self.jobs.start(f"Exporting {base}{ext}", run, stoppable=True).id}
 
@@ -4152,22 +4175,23 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         return world if affine is None else affine @ world
 
     def _export_skeleton(self, session: Session, which: str, args: dict, mesh: TriMesh):
-        """(mesh, skeleton, skin) for a GLB: the model's bones in the pose the mesh shows, and for the original
-        model its weights, so the glTF's skeleton stands in that pose with the mesh bound to it. An enhanced
-        model's vertices are new, so it gets the skeleton without weights."""
+        """(mesh, skeleton, skin, affine) for a GLB: the model's bones in the pose the mesh shows, and for the
+        original model its weights, so the glTF's skeleton stands in that pose with the mesh bound to it, and the
+        Clean tab's transform that moved them (or None). An enhanced model's vertices are new, so it gets the
+        skeleton without weights."""
         model = session.model
         rig = model.rig
         if rig is None or which not in ("original", "enhanced"):
-            return mesh, None, None
+            return mesh, None, None, None
         if which == "enhanced":
             made = getattr(session.result, "made_with", None) or {}
             if any(isinstance(op, dict) and op.get("op") == "transform" for op in made.get("clean") or []):
-                return mesh, None, None
+                return mesh, None, None, None
             try:
                 world = posing.bone_world(rig, parse_pose(made.get("pose")), parse_bones(made.get("bones")))
             except (FormatError, AppError):
-                return mesh, None, None
-            return mesh, (list(rig.names), rig.parents, world), None
+                return mesh, None, None, None
+            return mesh, (list(rig.names), rig.parents, world), None, None
         options = mesh_options(_parse_lists(args))
         affine = session.cleaned(options).affine if options.clean else None
         if "pose" not in mesh.metadata and mesh.metadata.get("skin") is None and not model.adjusts_bones:
@@ -4175,7 +4199,7 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
                 posed = posing.pose_adjusted(model, dataclasses.replace(options, flags={
                     **{o.key: o.default for o in model.options}, **options.flags}))
             except FormatError:
-                return mesh, None, None
+                return mesh, None, None, None
             mesh = cleanup.apply(posed, options.clean).mesh if options.clean else posed
         world = mesh.metadata.get("pose")
         if world is None:
@@ -4184,7 +4208,65 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         if affine is not None:  # moved, turned or sized on the Clean tab: the bones with it
             world = affine @ world
         skin = mesh.metadata.get("skin")
-        return mesh, (list(rig.names), rig.parents, world), skin
+        return mesh, (list(rig.names), rig.parents, world), skin, affine
+
+    def _export_animations(self, session: Session, args: dict, affine: np.ndarray | None,
+                           job: Job, scale: float = 1.0) -> tuple[list[GlbAnimation], int]:
+        """The model's animations for a GLB, every bone's local matrix at each frame (bones an animation doesn't
+        move keep their bind pose, as the Pose tab poses them), the roots moved by the Clean tab's ``affine`` as the
+        skeleton is, baked into the GLB's keys (``scale``: its units per metre) as each is read; and how many were
+        left out: past :attr:`ANIMATION_BYTES`, or unreadable. The animation
+        the model is posed in comes first."""
+        model = session.model
+        rig, anims = model.rig, model.animations
+        if rig is None or anims is None:
+            return [], 0
+        try:
+            infos = [i for i in anims.list() if int(getattr(i, "frames", 0) or 0) > 0]
+        except Exception:  # noqa: BLE001 - a broken animation archive leaves the GLB without them
+            return [], 0
+        pose = parse_pose(args.get("pose"))
+        if pose is not None:
+            infos.sort(key=lambda i: i.name != pose[0])
+        bones = len(rig.names)
+        index = {n: i for i, n in enumerate(rig.names)}
+        roots = np.array([int(p) < 0 or int(p) >= bones or int(p) == i for i, p in enumerate(rig.parents)], bool)
+        bind = np.asarray(rig.bind_local, np.float64).reshape(-1, 4, 4)
+        out, left_out, budget = [], 0, self.ANIMATION_BYTES
+        for n, info in enumerate(infos):
+            job.report(0.2 + 0.6 * n / len(infos), f"Animation {n + 1:,} of {len(infos):,} ({info.name})")
+            frames = int(info.frames)
+            try:
+                if rig.pose_all is not None:
+                    names, local = rig.pose_all(info.name)
+                else:
+                    sampled = [rig.pose_locals(info.name, f) for f in range(frames)]
+                    names, local = sampled[0][0], np.stack([f[1] for f in sampled])
+            except Exception:  # noqa: BLE001 - an animation that can't be read is left out
+                left_out += 1
+                continue
+            local = np.asarray(local, np.float64).reshape(len(local), -1, 4, 4)
+            full = np.repeat(bind[None], len(local), axis=0)
+            for j, name in enumerate(names):
+                i = index.get(name)
+                if i is not None and j < local.shape[1]:
+                    full[:, i] = local[:, j]
+            if affine is not None:  # moved, turned or sized on the Clean tab: the skeleton's roots with it
+                full[:, roots] = affine @ full[:, roots]
+            fps = float(getattr(info, "fps", 0) or 0)
+            duration = float(getattr(info, "duration", 0) or 0)
+            if fps <= 0:
+                fps = (len(full) - 1) / duration if duration > 0 and len(full) > 1 else 30.0
+            extras = {"fps": round(fps, 3)}
+            if getattr(info, "source", ""):
+                extras["source"] = str(info.source)
+            anim = bake_animation(GlbAnimation(str(info.name), np.arange(len(full)) / fps, full, extras), scale)
+            if anim.nbytes > budget:
+                left_out += 1
+                continue
+            budget -= anim.nbytes
+            out.append(anim)
+        return out, left_out
 
     def _forget_models(self) -> None:
         with self.lock:
@@ -4285,12 +4367,77 @@ def _parse_lists(args: dict) -> dict:
 
 def _shown_kind(which: str) -> None:
     """Refuses a model the 3D view no longer shows: the Finished model and the Pieces went with Finish and Cut
-    (moved to Model Painter in 0.55.0)."""
+    (moved to Model Workshop in 0.55.0)."""
     if which in ("finished", "pieces"):
-        raise AppError("Finish and Cut moved to Model Painter: export the Original or Enhanced model for Model "
-                       "Painter (Export tab) to make it watertight or cut it there.")
+        raise AppError("Finish and Cut moved to Model Workshop: export the Original or Enhanced model for Model "
+                       "Workshop (Export tab) to make it watertight or cut it there.")
     if which not in ("original", "enhanced"):
         raise AppError(f"There's no '{which}' model: show the Original or Enhanced model.")
+
+
+def _material_maps(model: SourceModel, mesh: TriMesh) -> dict[int, MaterialMaps]:
+    """Each material's normal, height and detail normal maps for Model Workshop's GLB, as its interchange format
+    has them: normal maps in glTF's convention (a DirectX map's green turned over, Z rebuilt), the convention
+    the importer says or else the one the map's slopes show (as Enhance finds it); height maps grey. A
+    texture several materials use is made once."""
+    from ..textures import heightmap as hm
+
+    made: dict[tuple, np.ndarray | None] = {}
+
+    def normal(key: str | None, green: str | None) -> np.ndarray | None:
+        if not key or key not in model.textures:
+            return None
+        if (key, "n") not in made:
+            try:
+                img = model.textures[key].decode()
+                convention = green or None
+                if convention not in ("directx", "opengl"):
+                    step = max(1, max(img.shape[:2]) // 2048)  # big maps: every other texel shows it as well
+                    convention = hm.detect_convention(img[::step, ::step])[0]
+                made[(key, "n")] = gltf_normal_map(img, convention)
+            except Exception:  # noqa: BLE001 - exported without that texture
+                made[(key, "n")] = None
+        return made[(key, "n")]
+
+    def height(key: str | None) -> np.ndarray | None:
+        if not key or key not in model.textures:
+            return None
+        if (key, "h") not in made:
+            try:
+                made[(key, "h")] = height_picture(model.textures[key].decode())
+            except Exception:  # noqa: BLE001 - exported without that texture
+                made[(key, "h")] = None
+        return made[(key, "h")]
+
+    out = {}
+    for m in np.unique(mesh.face_material):
+        m = int(m)
+        if m >= len(model.materials):
+            continue
+        info = model.materials[m]
+        maps = MaterialMaps(normal=normal(info.normal, info.normal_green), normal_repeat=tuple(info.normal_scale),
+                            height=height(info.height),
+                            detail_normal=normal(info.detail_normal, info.normal_green),
+                            detail_repeat=tuple(info.detail_scale))
+        if maps.normal is not None or maps.height is not None or maps.detail_normal is not None:
+            out[m] = maps
+    return out
+
+
+def _print_sized(session, which: str, args: dict) -> bool:
+    """Whether the Clean tab sized the model exported to print (a print height or a scale): Model Workshop
+    then keeps its size."""
+    steps = (getattr(session.result, "made_with", None) or {}).get("clean") if which == "enhanced" else args.get("clean")
+    if isinstance(steps, str):
+        try:
+            steps = json.loads(steps)
+        except ValueError:
+            steps = None
+    for step in steps or []:
+        if isinstance(step, dict) and step.get("op") == "transform":
+            if float(step.get("height_mm") or 0) > 0 or float(step.get("scale") or 1) != 1:
+                return True
+    return False
 
 
 def _albedo(model: SourceModel, mesh: TriMesh) -> dict[int, np.ndarray]:

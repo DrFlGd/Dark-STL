@@ -6,9 +6,11 @@ Auto, DOOM Eternal and DOOM: The Dark Ages, and OBJ, glTF, FBX and PSK files fro
 explore and organise them across games, and the tools to extract, manipulate and clean a model
 before printing (configure, pose, clean, enhance). Print post-processing (making a model
 watertight, cutting it into pieces, painting it for a multi-colour printer) belongs to the
-companion app [Model Painter](https://github.com/DrFlGd/Model-Painter), which Export hands models
+companion app [Model Workshop](https://github.com/DrFlGd/Model-Painter), which Export hands models
 to; Dark STL's own Finish and Cut tabs and its painted 3MF moved there in 0.55.0 (Phase 8 of the
-roadmap). Stands and bases are out of scope.
+roadmap). Since 2026-12-02 Model Workshop also takes over cleaning and posing of rigged models, posed
+with the game animations Dark STL exports to it (Phase 12, "Clean and Pose"). Stands and bases are out
+of scope.
 
 Enhancing a model takes three steps:
 
@@ -260,7 +262,7 @@ the tests call directly.
   the shaded surface, 0.3 s for 19,000 triangles), drawn in the background from the model just
   drawn, or when a card is first hovered (`thumb?turn=1`), and played on the card while it's
   hovered. The browser's toolbar has a small, medium or large card size.
-- **Settings in three pages (0.48.0).** General (Exports, Model Painter, Previews, Appearance),
+- **Settings in three pages (0.48.0).** General (Exports, Model Workshop, Previews, Appearance),
   Library (Game folders, App library, Texture folders) and Game tools (Oodle, Unreal games, Game
   archives): `#/settings`, `#/settings/library`, `#/settings/tools`. The first start shows a tile for
   each game Dark STL reads; clicking one says what folder to choose for it, with *Add this game's
@@ -280,9 +282,9 @@ the tests call directly.
     sentence, with the rest open until that tab's job has run once (the `tipsOpen` preference);
     ⓘ beside the heading opens it again.
   - *A Next strip* under each result opens the next tab: Mesh → Displace; Displace → Export;
-    Export → Open in Model Painter.
-  - *The Export tab leads with For Model Painter* (0.55.0): "To make it watertight, cut it into
-    pieces or paint it for a colour printer, export it for Model Painter.", then Save a file.
+    Export → Open in Model Workshop.
+  - *The Export tab leads with For Model Workshop* (0.55.0): "To make it watertight, cut it into
+    pieces or paint it for a colour printer, export it for Model Workshop.", then Save a file.
   - Preferences saved before 0.55.0 still load: a page left on Finish or Cut opens on Export, a
     painted 3MF chosen as the format goes back to STL, and the retired tabs' own settings are left
     out of the next save (`web/ui/state.js` and `retired.prefs` in the engine).
@@ -295,12 +297,12 @@ the tests call directly.
     folder as the last two parts of the path (the whole path in its tooltip and while editing).
   Meshes travel to the page in a packed binary form (`app/meshpack.py`) split at UV seams and
   grouped by material.
-- **The handoff to Model Painter (0.43.0).** Print finishing and painting move to Model Painter
-  (github.com/DrFlGd/Model-Painter). The Export tab's *Export for Model Painter* writes the model
+- **The handoff to Model Workshop (0.43.0).** Print finishing and painting move to Model Workshop
+  (github.com/DrFlGd/Model-Painter). The Export tab's *Export for Model Workshop* writes the model
   shown as a GLB with its textures and materials, Y up, in metres, named
-  `<model>_for_painter.glb` (the `painter` preset of the `export` command), and *Open in Model
-  Painter* (beside *Show in folder*) starts Model Painter with the file, which opens it as the
-  model it was started with. Where Model Painter is: Settings › Model Painter, or found by
+  `<model>_for_workshop.glb` (the `painter` preset of the `export` command), and *Open in Model
+  Workshop* (beside *Show in folder*) starts Model Workshop with the file, which opens it as the
+  model it was started with. Where Model Workshop is: Settings › Model Workshop, or found by
   itself (`app/painter.py`: the per-user installer's folder, Program Files, or the portable
   zip's folder beside Dark STL's own or in Downloads). The engine checks the program and the
   file (`painter_target`); the desktop app's window starts it (`desktop/src/main.rs`), and
@@ -1232,15 +1234,78 @@ model's print size. Since 0.45.0.
   `clean_ids` (the 3D view's triangles as stable ids). Addresses of meshes name the list by the page's
   hash of it, which the engine learns from the JSON sent first (the last 64 kept).
 
-### Making it watertight, cutting into pieces, painting: in Model Painter
+### Making it watertight, cutting into pieces, painting: in Model Workshop
 
 Dark STL had a Finish tab (*Make watertight*, 0.17.0), a Cut tab (pieces with pegs, dowels,
-magnets or a key, 0.9.0) and a painted 3MF export (0.22.0). Model Painter
+magnets or a key, 0.9.0) and a painted 3MF export (0.22.0). Model Workshop
 ([github.com/DrFlGd/Model-Painter](https://github.com/DrFlGd/Model-Painter)) ported all three (its
-0.1.0 to 0.3.0), and they moved there in 0.55.0: Export › *Export for Model Painter*, then *Open in
-Model Painter*. Their settings in a settings file, a saved variation or the bulk preset written
+0.1.0 to 0.3.0), and they moved there in 0.55.0: Export › *Export for Model Workshop*, then *Open in
+Model Workshop*. Their settings in a settings file, a saved variation or the bulk preset written
 before then are ignored when read and left out when written again (`retired.py`); `-o model.3mf`
-on the command line says to export a `.glb` for Model Painter and stops.
+on the command line says to export a `.glb` for Model Workshop and stops.
+
+### The GLB Model Workshop reads (Export for Model Workshop)
+
+This file is the only way models get from Dark STL to Model Workshop (called Model Painter before its
+0.9.0), so treat what is in it as a contract between the two apps. Its format is **Model Workshop's
+interchange format, version 1**, specified in
+[docs/INTERCHANGE.md](https://github.com/DrFlGd/Model-Painter/blob/main/docs/INTERCHANGE.md) in
+Model Workshop's repository (which also ships it in every install). That page is the authority; this
+section says how Dark STL writes it. A change to either side goes through that spec first. Written by
+`export.write_glb`, and from the app by `Service.cmd_export` with `preset: "painter"` (Jerred asked on
+2026-12-02 for every texture and every animation to go in by default, rather than picking them at export).
+
+- **Marker**: `asset.generator` is `Dark STL <version>`, and `asset.extras.modelWorkshop` is
+  `{"version": 1}`, with `"printSize": true` when the Clean tab's transform sized the model to print (a
+  print height or a scale). A plain GLB from *Save a file* has no marker and only the colour textures.
+- **Mesh**: one mesh node (node 0), a primitive per material, `POSITION`, `NORMAL`, `TEXCOORD_0`.
+  Y up, in metres (glTF's unit). The mesh is the model as shown, after its parts, pose, bone turns and
+  the Clean tab's steps.
+- **Textures** (`service._material_maps`), each picture an embedded PNG written once however many
+  materials use it:
+  - colour: `pbrMetallicRoughness.baseColorTexture` (metallic 0, roughness 1);
+  - normal map: `normalTexture`, in glTF's convention (`export.gltf_normal_map`): green up (a DirectX
+    map's green turned over; the convention is the importer's `Material.normal_green`, else detected
+    from the map's slopes as Enhance does), and Z rebuilt from X and Y (BC5 maps have none). Tiling
+    (`Material.normal_scale`) is `KHR_texture_transform`, in `extensionsUsed`, never required;
+  - height map: `extras.modelWorkshop.height` on the material, grey (8-bit, or 16-bit from a floating
+    point source), `midLevel` 0.5, `repeat` [1, 1];
+  - detail normal map: `extras.modelWorkshop.detailNormal`, same convention as the normal map, `repeat`
+    from `Material.detail_scale`, `strength` 1.
+  Specular masks aren't written (the spec has no place for them yet).
+- **Skeleton and skin**: the rig's bones are nodes in the rig's order, with their hierarchy. The rest
+  pose is **the pose the mesh is exported in**, not the game's bind pose, and the inverse bind
+  matrices are that pose's own, so the mesh shows as exported until an animation plays.
+  `JOINTS_0` and `WEIGHTS_0` hold the four heaviest weights, normalised; a vertex with no weight
+  goes to the first root. Only the **original** model has weights. An enhanced model's vertices are new, so it gets the skeleton
+  without a skin. The Clean tab's transform moves the root bones the same way it moves the mesh.
+- **Animations** (Phase 12, 0.62.0): the model's game animations as
+  glTF animations of the joint nodes. Each bone gets translation, rotation (quaternion x, y, z, w)
+  and scale, `LINEAR`, with times in seconds. three.js's `GLTFLoader` turns each one into an `AnimationClip`.
+  - Each frame poses the bones the same way the Pose tab does (`posing.local_pose`): bones the
+    animation doesn't move keep the game's **bind** pose, and the Clean tab's transform is applied
+    to the roots. Bone turns from the Pose tab are not baked into the animations; they are only in
+    the rest pose. Played back with the file's own skin, a frame puts the mesh where
+    `build_mesh(pose=(animation, frame))` puts it (`tests/test_painter_animations.py` checks this).
+  - Each clip has `extras.fps` (and `extras.source` when the game names a file). Frame `f` is at
+    `f / fps` seconds.
+  - Animated joint nodes store their rest pose as `translation`/`rotation`/`scale`, because glTF
+    doesn't allow `matrix` on an animated node. Without animations they keep `matrix` as before.
+  - Kept small: a track that holds still is written as one key at time 0. A bone's track that holds
+    still at the rest value in every clip is left out of all of them.
+  - Every animation goes in, baked into keys as it's read (`export.bake_animation`) so thousands fit in
+    memory, up to `Service.ANIMATION_BYTES` (1 GB of keys, a safety limit: a GLB can't pass 4 GB and
+    Model Workshop reads it whole). The animation the model is posed in goes first, then the rest in the
+    game's order. Any that don't fit, or can't be read, are counted in the export result's
+    `animations_left_out`, and the Export tab says how many.
+  - Only written with a skin, so only for the original model. For an enhanced export the result has
+    `animations: 0` and an `animations_note` telling the user to export the original. A model without
+    animations writes none.
+  - The Export tab's *Include the animations, to pose it in Model Workshop* checkbox (shown for animated
+    models, on by default, kept in `exportOpts.painterAnimations`) sends `animations: false` when it's
+    off. A plain GLB from *Save a file* doesn't include them unless `animations: true` is passed.
+- **Checked against**: the Khronos glTF validator (no errors or warnings) and three.js 0.170's
+  `GLTFLoader` and `AnimationMixer`, which give the same vertex positions as Dark STL to within 0.05 mm.
 
 ### Configurable models: a base and parts chosen per slot
 
@@ -1270,7 +1335,7 @@ matrix, offset, turn and scale.
 | STL (binary or ASCII) | Geometry only, Z up, millimetres by default |
 | OBJ + MTL + PNG | Geometry, UVs, one material per game material with its albedo map, Y up |
 | PLY (binary) | Geometry and normals |
-| GLB | Geometry, UVs and embedded albedo textures, Y up, in metres (glTF's unit), with the skeleton in the pose shown (0.47.0); *For Model Painter* is this, named `<model>_for_painter.glb` |
+| GLB | Geometry, UVs and embedded albedo textures, Y up, in metres (glTF's unit), with the skeleton in the pose shown (0.47.0); *For Model Workshop* is this, named `<model>_for_workshop.glb`, and also carries the model's animations (see The GLB Model Workshop reads, below) |
 
 Units can be mm, cm, m or inches; the game's own scale is metres.
 
@@ -1359,14 +1424,14 @@ src/darkstl/
   review.py     Export model files: a model's files and a report of what was made of them, in a zip
   bench.py      the displacement test bench (known relief in, error numbers out)
   clean.py      the Clean tab's steps: hidden parts and faces, thin sheets, picked faces, repairs, transform
-  retired.py    what the Finish and Cut tabs and the painted 3MF (in Model Painter since 0.55.0) left
+  retired.py    what the Finish and Cut tabs and the painted 3MF (in Model Workshop since 0.55.0) left
                 in saved settings, variations, presets and page preferences, ignored and dropped
   export.py     STL, OBJ, PLY, GLB writers
   cli.py        command line
   app/          the desktop app: service.py (the page's commands), engine.py (the engine the
                 Tauri window runs, over stdin and stdout), server.py (local web
                 server), meshpack.py (meshes for the 3D view), config.py, desktop.py (window),
-                painter.py (where Model Painter is, and opening an export in it),
+                painter.py (where Model Workshop is, and opening an export in it),
                 organise.py (collections, tags, stars, related models, problems), bulk.py
                 (the queue of bulk actions)
   web/          the page: Model Library's interface (styles.css, ui/ layout, inspector,
@@ -1390,19 +1455,28 @@ Each release's notes are in [releases/](releases/).
 | 0.22 to 0.26 | Painted 3MF; Borderlands 2 gun skins; Returnal; collected games working with the game uninstalled |
 | 0.27 to 0.35 | Model packages, the asset store and the library overlay (Phase 5): texture picker, own names and folders, Combine, saved variations, faster import, every texture of a game, glTF and PSK files |
 | 0.36 to 0.42 | Unreal 3, 4 and 5 models posed with the games' animations; Export model files for review; Redraw previews; Returnal fixes from Jerred's own files |
-| 0.43 to 0.49 | The build-out after the November 2026 review: the model page in work order and the Model Painter handoff, in-game names and one search across games, the Clean tab, thin parts kept safe and the Thickness view, posing freedom, Library II, game profiles, any Unreal 4/5 game, FBX |
+| 0.43 to 0.49 | The build-out after the November 2026 review: the model page in work order and the Model Workshop handoff, in-game names and one search across games, the Clean tab, thin parts kept safe and the Thickness view, posing freedom, Library II, game profiles, any Unreal 4/5 game, FBX |
 | 0.50 to 0.54 | Grand Theft Auto III, Vice City, San Andreas, IV and V; DOOM Eternal and DOOM: The Dark Ages |
-| 0.55 | Finish, Cut and the painted 3MF moved to Model Painter (Phase 8) |
+| 0.55 | Finish, Cut and the painted 3MF moved to Model Workshop (Phase 8) |
 | 0.56 | StarCraft II, straight from its CASC storage (Phase 9) |
 | 0.57 | Fallout 3, New Vegas, Fallout 4 and Skyrim, straight from the installed games (Phase 10) |
 | 0.58 | Installed games found and suggested when adding a game folder |
 | 0.59 | Errors that say what to do and offer the fix, Activity, the log and problem reports, folders of several games or the wrong game, a page for a model that won't open, single model files opened on their own (Phase 11) |
 | 0.60 | One model opened from a game without adding it (packed FromSoftware games unpack only that model), Export STL from the library and queue with export presets, each folder's checks and folder report, the Game setup card, time left on jobs (Phase 11) |
 | 0.61 | Check this game, model page keys, the engine started again after a crash, the daily update check, the library at 1280 px (Phase 11) |
+| 0.62 | Export for Model Workshop (Model Painter renamed) in its interchange format: every texture and every animation, so it can pose models and raise their textures (Phase 12) |
 
-### Where things stand (2026-11-09)
+### Where things stand (2026-12-02)
 
-- **Done:** Finish, Cut and the painted 3MF moved to Model Painter in 0.55.0 (Phase 8); StarCraft II
+- **Direction (Jerred, 2026-12-02, "Clean and Pose")**: Dark STL keeps reading games, their animations
+  and Enhance. Model Workshop gets Dark STL's Clean step and posing of rigged models, posed with the
+  animations Dark STL's export now carries (Phase 12). Whether Dark STL later drops its own Clean,
+  Pose or Enhance tabs, as it did Finish and Cut, waits until Model Workshop's versions match them. Ask
+  Jerred before retiring any of them.
+
+### Where things stood (2026-11-09)
+
+- **Done:** Finish, Cut and the painted 3MF moved to Model Workshop in 0.55.0 (Phase 8); StarCraft II
   in 0.56.0 (Phase 9, synthetic files only); Fallout 3, New Vegas, Fallout 4 and Skyrim in 0.57.0
   (Phase 10, synthetic files only).
 - **Next:** the December 2026 review's waves (Phase 11): 0.59.0 errors and feedback, 0.60.0 opening
@@ -1462,7 +1536,7 @@ differs:
 ### Phase 2: print-ready output
 
 Since the November 2026 review, Dark STL's side of this is cleaning and enhancing the model; making
-it watertight, cutting and painting moved to Model Painter in 0.55.0 (Phase 8). The three ticked
+it watertight, cutting and painting moved to Model Workshop in 0.55.0 (Phase 8). The three ticked
 below were Dark STL's until then.
 
 - [x] Make watertight (0.17.0, Finish tab): the parts made solid and united, hollows filled, gaps
@@ -1476,7 +1550,7 @@ below were Dark STL's until then.
 - [x] Thin parts kept from being displaced through themselves or into close parts (room per
       vertex, soft cap, calmer directions, crossing repair; bench thin scenes) (0.46.0)
 - [x] Thickness shading: what is too thin to print at a chosen height (0.46.0)
-- Thickening thin parts for printing is print finishing, which moved to Model Painter (0.43.0)
+- Thickening thin parts for printing is print finishing, which moved to Model Workshop (0.43.0)
 - [x] Per-material strength and on/off in the material list
 - [x] Use detail normal maps as well as the main normal map (blend maps still to do)
 - [ ] Height-map preview painted on the model before running the full step
@@ -1490,7 +1564,7 @@ below were Dark STL's until then.
       into the app's own library folder, so the game's install isn't needed afterwards
 - [x] The model page in the order the work happens (0.43.0): the rail's Model, Edit and Export groups,
       one picker for the model worked on, explanations folded once used, a Next strip, a one-row footer,
-      and the handoff to Model Painter (For Model Painter GLB, Open in Model Painter)
+      and the handoff to Model Workshop (For Model Workshop GLB, Open in Model Workshop)
 - [x] In-game names (weapon, armour and character names from the game's text and param files):
       FromSoftware games (0.44.0)
 - [x] In-game names for the other importers (0.49.0): the Unreal games' string tables (Returnal,
@@ -1561,7 +1635,7 @@ The plan in the backlog entry below, built in stages:
       (UModel, FModel) importers beside OBJ, PSK materials' textures found through the tools' material
       files, and every loose picture in such a folder offered by the texture picker and kept by "Every
       texture of the game"
-- [x] The original game files kept beside the packages (0.62.0, Jerred's ask on 2026-12-02): Collect >
+- [x] The original game files kept beside the packages (0.63.0, Jerred's ask on 2026-12-02): Collect >
       Model packages > *Keep the original game files too* also copies what each model reads, as *Game
       files* would, into `<library>/<game> originals/` (not listed; `darkstl-originals.json` maps each
       package's path in the game to its copy). The game's ⋯ menu writes every package again from them
@@ -1596,6 +1670,29 @@ The plan is in Reading id Tech 6/7/8 files above.
 - [ ] DOOM (2016) and DOOM VFR: their `.index`/`.resources`/`.patch` and the older layouts, from
       Jerred's samples (the next free version once they arrive)
 - [ ] Check each on Jerred's installs
+
+### Phase 12: Clean and Pose with Model Workshop
+
+On 2026-12-02 Jerred chose to keep the two apps in step (Dark STL was the reason Model Workshop was
+made) by dividing the work. Dark STL reads games and their animations, and keeps Enhance. Model
+Workshop takes over cleaning a model and posing rigged models, the way it took Finish and Cut in Phase
+8. Model Workshop also plans to bring over Dark STL's Mesh and Displace for its relief tools. Its
+side is built in DrFlGd/Model-Painter (branch `feat/clean-pose`).
+
+- [x] Export for Model Workshop carries the model's animations, so Model Workshop can pose with the
+      game's own animations (0.62.0; the contract is in The GLB Model Workshop reads, above)
+- [x] Model Painter renamed Model Workshop (its 0.9.0): Dark STL's Export tab, Settings and messages say
+      so, and the finder looks for both programs (`app/painter.py`; internal keys such as the `painter`
+      preset and the `model_painter` setting are kept)
+- [x] The GLB written to Model Workshop's interchange format, version 1 (`docs/INTERCHANGE.md` in
+      Model-Painter): its marker, printSize, normal maps in glTF's convention, height and detail normal
+      maps, every texture and every animation by default (Jerred, 2026-12-02)
+- [ ] Model Workshop's Clean and Pose (in Model Workshop: read the skeleton, skin and animations of this
+      GLB, play or pick a frame, turn bones)
+- [ ] Once Model Workshop's Clean, Pose and Enhance match Dark STL's, ask Jerred whether Dark STL retires
+      its own tabs (as 0.55.0 retired Finish and Cut: `retired.py`, the Export tab as the way across)
+- [ ] Possible follow-ups, not asked for yet: bake bone turns into the animations too; a tangent
+      (`TANGENT`) per vertex, so normal maps don't rely on the reader's MikkTSpace
 
 ### Phase 11: the December 2026 review
 
@@ -1642,16 +1739,16 @@ The plan and formats are in Reading StarCraft II files above.
 - [ ] Check on Jerred's install: the MNDX and index layouts, units' size, the normal maps' green direction
 - [ ] Heroes of the Storm on the same CASC and M3 readers (its own profile and mods)
 
-### Phase 8: print finishing handed to Model Painter
+### Phase 8: print finishing handed to Model Workshop
 
 Jerred, 2026-11-09: Dark STL is for importing, exploring and organising models and for extracting,
-manipulating and cleaning them; print post-processing lives in Model Painter.
+manipulating and cleaning them; print post-processing lives in Model Workshop.
 
-- [x] Export for Model Painter (a GLB with textures and materials) and Open in Model Painter (0.43.0)
-- [x] Model Painter paints (its 0.1.0), makes watertight (0.2.0) and cuts into pieces with the same
+- [x] Export for Model Workshop (a GLB with textures and materials) and Open in Model Workshop (0.43.0)
+- [x] Model Workshop paints (its 0.1.0), makes watertight (0.2.0) and cuts into pieces with the same
       joints (0.3.0), ported from Dark STL's `paint.py`, `finish.py` and `cut.py`
 - [x] Retire Dark STL's Finish and Cut tabs and the painted 3MF export (and their command-line
-      options), leaving Export for Model Painter as the way across (0.55.0; manifold3d no longer
+      options), leaving Export for Model Workshop as the way across (0.55.0; manifold3d no longer
       needed; old settings, variations and presets still load)
 
 ### Backlog
@@ -1723,8 +1820,8 @@ built as Phase 5.
   MPLY stage meshes and blend shapes are not read. Posing RE models has only been tried on
   synthetic motions; motion trees, additive layers and animations kept in `.motbank` /
   `.motfsm2` setups (rather than in the motlists themselves) are not used.
-- Exports are as watertight as the game's model: Model Painter makes them so (Export for Model
-  Painter); most slicers repair the rest.
+- Exports are as watertight as the game's model: Model Workshop makes them so (Export for Model
+  Workshop); most slicers repair the rest.
 - Keeping thin parts measures room on the evenly spaced mesh, so parts thinner than about two
   vertex spacings are handled by the repair step rather than the cap, and lose more of their
   relief there. The Thickness shading counts an open part (most game parts have openings at

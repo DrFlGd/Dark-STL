@@ -1,4 +1,4 @@
-"""Finish, Cut and the painted 3MF moved to Model Painter in 0.55.0: they're gone from the engine and the command
+"""Finish, Cut and the painted 3MF moved to Model Workshop in 0.55.0: they're gone from the engine and the command
 line, and what they left in a settings file, a saved variation or a bulk preset is ignored when read and dropped
 when it's written again."""
 
@@ -178,14 +178,14 @@ def test_the_engine_has_no_finish_cut_or_painted_3mf(home, weapon_dir, tmp_path)
     for cmd in ("finish", "cut", "cut_state", "paint_palette", "paint_texture"):
         with pytest.raises(AppError, match="Unknown command"):
             s.call(cmd, {"sid": m["sid"]})
-    with pytest.raises(AppError, match="Painted 3MF moved to Model Painter: export a .glb and open it there"):
+    with pytest.raises(AppError, match="Painted 3MF moved to Model Workshop: export a .glb and open it there"):
         s.call("export", {"sid": m["sid"], "which": "original", "format": ".3mf", "folder": str(out_dir)})
     for which in ("finished", "pieces"):
-        with pytest.raises(AppError, match="moved to Model Painter"):
+        with pytest.raises(AppError, match="moved to Model Workshop"):
             s.call("export", {"sid": m["sid"], "which": which, "format": ".stl", "folder": str(out_dir)})
-        with pytest.raises(AppError, match="moved to Model Painter"):
+        with pytest.raises(AppError, match="moved to Model Workshop"):
             s.call("export", {"sid": m["sid"], "which": which, "preset": "painter", "folder": str(out_dir)})
-        with pytest.raises(AppError, match="moved to Model Painter"):
+        with pytest.raises(AppError, match="moved to Model Workshop"):
             s.call("model_mesh", {"sid": m["sid"], "which": which})
     assert not out_dir.exists()  # nothing written
     # every other export stays
@@ -201,7 +201,7 @@ def test_the_command_line_refuses_a_painted_3mf_and_the_retired_options(weapon_d
     for cmd in ("export", "enhance"):
         assert main([cmd, str(model), "-o", str(tmp_path / "painted.3mf")]) == 1
         err = capsys.readouterr().err
-        assert "error: Painted 3MF moved to Model Painter: export a .glb and open it there" in err
+        assert "error: Painted 3MF moved to Model Workshop: export a .glb and open it there" in err
     assert not (tmp_path / "painted.3mf").exists()
     for gone in (["--watertight"], ["--close-gaps", "1"], ["--drop-loose", "1"], ["--keep-hollows"], ["--sheet", "1.2"],
                  ["--cut", "z=50%"], ["--clearance", "0.2"], ["--colours", "4"], ["--palette", "#ffffff"],
