@@ -307,7 +307,7 @@ const SCOPE_NAMES = { model: "This model", group: "This group", kind: "This kind
 /** Copy the files chosen models need into the app's own library folder, so the game's folder
  *  isn't needed afterwards. `game`, `category`, `group` say where the dialog was opened from;
  *  `model` ({ id, label, category, group }) when it was opened for one model. */
-function Collect({ game, category, group, model }) {
+function Collect({ game, category, group, model, keepOriginals = false }) {
   const scopes = [];
   if (model) scopes.push({ key: "model", label: model.label, args: { ids: [model.id], game: game || undefined } });
   const cat = model ? model.category : category;
@@ -317,7 +317,7 @@ function Collect({ game, category, group, model }) {
   if (game) scopes.push({ key: "game", label: `All of ${game}`, args: { game } });
   const [scope, setScope] = useState(scopes[0].key);
   const [opts, setOpts] = useState({ textures: true, animations: true, player_animations: false, lod: false, packages: true,
-    all_textures: false, keep_originals: false });
+    all_textures: false, keep_originals: !!keepOriginals });
   const packages = !!opts.packages;
   const allTextures = packages && scope === "game" && !!opts.all_textures; // every texture of the game, not only the models'
   const [plan, setPlan] = useState(null);

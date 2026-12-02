@@ -1566,7 +1566,9 @@ The plan in the backlog entry below, built in stages:
       files* would, into `<library>/<game> originals/` (not listed; `darkstl-originals.json` maps each
       package's path in the game to its copy). The game's ⋯ menu writes every package again from them
       (no game installed: same package folders, names and kinds kept) and deletes them, saying how much
-      that frees. Tested for every game the offline-collect tests cover
+      that frees. Settings › Library › Conversion shows each game's state (not converted / converted with or
+      without its originals, models converted, sizes) and starts converting, rebuilding and deleting. Tested
+      for every game the offline-collect tests cover
 
 ### Phase 6: Grand Theft Auto
 

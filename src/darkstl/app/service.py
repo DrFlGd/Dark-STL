@@ -2276,6 +2276,64 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
             raise AppError(f"Some of the files in {folder} couldn't be deleted (open in another program?).")
         return {"game": game, "files": files, "bytes": size}
 
+    def _folder_bytes(self, folder: Path, note: str) -> int:
+        """The size of a folder of Dark STL's own (a game's packages or copies), kept until its note changes."""
+        try:
+            changed = (folder / note).stat().st_mtime
+        except OSError:
+            return 0
+        key = f"size:{folder}"
+        with self.lock:
+            known = self.originals_info.get(key)
+        if known is not None and known[0] == changed:
+            return known[1]
+        size = collect.folder_size(folder)[1]
+        with self.lock:
+            self.originals_info[key] = (changed, size)
+        return size
+
+    def cmd_games_status(self, args: dict) -> dict:
+        """Each game's conversion, for Settings: its own folders (installed or not), how many of their models
+        are written as packages, the packages' size, the game-file copies collected, and the original files kept
+        beside the packages."""
+        lib = self.config.library_folder
+        with self.lock:
+            roots = dict(self.library.roots)
+            names = list(self.library.games())
+            entries = list(self.library.entries)
+        try:  # a game whose original files are all that's left of it (its packages' folder removed)
+            for p in lib.iterdir():
+                data = collect.read_originals(p) if p.is_dir() else None
+                if data is not None and data["game"] not in names:
+                    names.append(data["game"])
+        except OSError:
+            pass
+        packaged: dict[str, set] = {}
+        for e in entries:
+            if e.importer == "package":
+                packaged.setdefault(e.game, set()).add(e.stem.lower())
+        out = []
+        for game in names:
+            store = collect.packages_folder(lib, game)
+            own = [r for r, g in roots.items() if g == game and not self._is_collection(r)]
+            copies = [r for r, g in roots.items() if g == game and self._is_collection(r) and not _is_under(r, store)]
+            in_game = [e for e in entries if e.game == game and e.importer != "package" and not e.is_lod
+                       and any(_is_under(e.path, r) for r in own)]
+            done = packaged.get(game, set())
+            packages = None
+            if (store / collect.MANIFEST).is_file():
+                packages = {"folder": str(store), "models": len(done), "bytes": self._folder_bytes(store, collect.MANIFEST)}
+            out.append({
+                "game": game,
+                "folders": [{"path": str(r), "present": r.is_dir()} for r in own],
+                "installed": any(r.is_dir() for r in own),
+                "models": len(in_game), "converted": sum(1 for e in in_game if e.stem.lower() in done),
+                "packages": packages,
+                "game_files": [{"path": str(r), "bytes": self._folder_bytes(r, collect.MANIFEST)} for r in copies],
+                "originals": self._originals_summary(game),
+            })
+        return {"games": out, "library_dir": str(lib)}
+
     def _originals_entries(self, game: str, folder: Path, data: dict, root: Path
                            ) -> tuple[list[CatalogEntry], list[CatalogEntry], Callable[[Path], str], dict]:
         """The models of a game's originals folder to write as packages again: those whose packages it was

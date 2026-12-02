@@ -1216,6 +1216,31 @@ def test_collect_keeps_the_original_files_and_the_game_menu_rebuilds_and_deletes
     assert not page.query_selector('[data-action="originals-delete"]')
 
 
+def test_settings_shows_each_games_conversion_and_starts_it(page, app, weapon_dir):  # noqa: F811
+    """Settings › Library › Conversion: a game not converted offers Convert… (Collect with the original files
+    kept); once converted it says so, and writing again and deleting the original files start there."""
+    from test_app import wait
+
+    wait(app.service, app.service.call("folder_add", {"path": str(weapon_dir)})["job"])
+    page.goto(app.url + "#/settings/library")
+    row = '#conversion-list [data-game="Dark Souls III"]'
+    page.wait_for_selector(f"{row} [data-status]:text('Not converted')", timeout=30000)
+    page.click(f"{row} .conv-convert")
+    page.wait_for_selector("#collect-plan-originals", timeout=30000)  # the original files kept, ticked already
+    assert page.is_checked('[data-collect="keep_originals"]')
+    page.click("#collect-dialog-ok")
+    page.wait_for_selector("#toast :text('original files kept')", timeout=60000)
+    page.wait_for_selector(f"{row} [data-status]:text('with the original files kept')", timeout=30000)
+    assert "original files" in page.text_content(row)
+    page.click(f"{row} .conv-rebuild")
+    page.wait_for_selector("#toast :text('again from its original files')", timeout=60000)
+    page.click(f"{row} .conv-delete")
+    page.click("#confirm-dialog-ok")
+    page.wait_for_selector(f"{row} [data-status]:text('The original files aren')", timeout=30000)
+    status = app.service.call("games_status")["games"][0]
+    assert status["packages"]["models"] > 0 and status["converted"] == status["models"] > 0 and not status["originals"]
+
+
 def test_the_texture_picker_assigns_a_texture_by_name(page, app, weapon_dir):  # noqa: F811
     """Materials on the Textures tab: Change… finds a texture of the game by name, shows it, and uses it."""
     from test_overlay import _game_with_a_wall
