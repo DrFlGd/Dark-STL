@@ -3,7 +3,7 @@
 Game models carry what a print doesn't want: the body under the armour, linings inside a coat, cloth with no
 thickness (capes, loincloths, two-sided sheets), the same triangles twice, small holes, faces turned inside
 out, and the game's own size and placement. Cleaning fixes the source model, so every step after it (Mesh,
-Displace, Export, and Model Painter's watertight, cutting and painting) gets a better input.
+Displace, Export, and Model Workshop's watertight, cutting and painting) gets a better input.
 
 A model's clean-up is a list of recorded operations (:class:`CleanList`), replayed in order on the model as
 it is built and posed (:func:`apply`), before Mesh. Operations that remove faces record them by stable ids:

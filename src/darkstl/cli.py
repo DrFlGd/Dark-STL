@@ -246,7 +246,7 @@ def _export_options(args, model, mesh):
 
 
 def _moved(args) -> bool:
-    """A painted 3MF asked for: it moved to Model Painter in 0.55.0 (with making models watertight and cutting
+    """A painted 3MF asked for: it moved to Model Workshop in 0.55.0 (with making models watertight and cutting
     them into pieces), so it's refused with what to do instead."""
     from . import retired
     from .export import PAINTED_3MF_MOVED
@@ -391,7 +391,7 @@ def build_parser() -> argparse.ArgumentParser:
     def model_args(sp):
         sp.add_argument("file", help="model file: .partsbnd/.chrbnd/... archive, .flver or .obj")
         sp.add_argument("-o", "--output", required=True,
-                        help="output file (.stl .obj .ply .glb); for a painted 3MF, export a .glb for Model Painter")
+                        help="output file (.stl .obj .ply .glb); for a painted 3MF, export a .glb for Model Workshop")
         sp.add_argument("--variant", "--inner", dest="variant",
                         help="which model to use from a file that holds several (see 'info')")
         sp.add_argument("--parts", "--meshes", dest="parts", help="comma-separated part indices to include (see 'info')")

@@ -1,10 +1,12 @@
-"""Model Painter (github.com/DrFlGd/Model-Painter), the app models go to for painting and print finishing:
-where it is, and opening a model in it.
+"""Model Workshop (github.com/DrFlGd/Model-Painter; called Model Painter before its 0.9.0), the app models go to
+for painting and print finishing: where it is, and opening a model in it.
 
-The Export tab's *For Model Painter* writes a GLB (textures and materials, Y up) and *Open in Model Painter*
-starts Model Painter with the file, which it opens as the model it was started with. Where the program is
+The Export tab's *For Model Workshop* writes a GLB (textures and materials, Y up) and *Open in Model Workshop*
+starts Model Workshop with the file, which it opens as the model it was started with. Where the program is
 comes from Settings, or is found by itself: the installer's folder (for the user, or for everyone), or the
-portable app's folder beside Dark STL's own or in Downloads.
+portable app's folder beside Dark STL's own or in Downloads. Installs from before the rename are found too: its
+installer puts model-workshop.exe in %LOCALAPPDATA%\Model Workshop (model-painter.exe in ...\Model Painter before),
+and its portable zip unpacks to Model Workshop\Model Workshop.exe (Model Painter\Model Painter.exe before).
 """
 
 from __future__ import annotations
@@ -14,24 +16,27 @@ import subprocess
 import sys
 from pathlib import Path
 
-NAMES = ("Model Painter.exe", "model-painter.exe")  # the installed app's name, then cargo's own
-FOLDERS = ("Model Painter", "ModelPainter")
+# the program's names (the portable app's, then the installer's: cargo's), new first, then from before the rename
+NAMES = ("Model Workshop.exe", "model-workshop.exe", "Model Painter.exe", "model-painter.exe")
+FOLDERS = ("Model Workshop", "ModelWorkshop", "Model Painter", "ModelPainter")
+ZIPS = ("ModelWorkshop*", "ModelPainter*")  # the portable zips unzipped into a folder of their own name
 
 
 def candidates() -> list[Path]:
-    """Where Model Painter may be, the likeliest first."""
+    """Where Model Workshop may be, the likeliest first."""
     out: list[Path] = []
     env = lambda k: os.environ.get(k) or ""  # noqa: E731
     roots: list[Path] = []
     if env("LOCALAPPDATA"):  # Windows: the installer puts it for the user under one of these
         local = Path(env("LOCALAPPDATA"))
-        roots += [local / "Programs" / "Model Painter", local / "Model Painter"]
+        for name in ("Model Workshop", "Model Painter"):
+            roots += [local / "Programs" / name, local / name]
     for k in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"):
         if env(k):
-            roots.append(Path(env(k)) / "Model Painter")
+            roots += [Path(env(k)) / "Model Workshop", Path(env(k)) / "Model Painter"]
     for root in roots:
         out += [root / n for n in NAMES]
-    # the portable app (a "Model Painter" folder, as its zip unpacks), beside Dark STL's own folder or in Downloads
+    # the portable app (a "Model Workshop" folder, as its zip unpacks), beside Dark STL's own folder or in Downloads
     near: list[Path] = []
     if getattr(sys, "frozen", False):  # the app's engine: <app>\engine\darkstl.exe
         app = Path(sys.executable).resolve().parent.parent
@@ -40,19 +45,21 @@ def candidates() -> list[Path]:
     for folder in near:
         out += portable_in(folder)
     if sys.platform == "darwin":
-        out += [Path("/Applications/Model Painter.app"), Path.home() / "Applications" / "Model Painter.app"]
+        for name in ("Model Workshop.app", "Model Painter.app"):
+            out += [Path("/Applications") / name, Path.home() / "Applications" / name]
     return out
 
 
 def portable_in(folder: Path) -> list[Path]:
-    """The portable Model Painter's program in ``folder``: unzipped there as it is, or into a folder named after
+    """The portable Model Workshop's program in ``folder``: unzipped there as it is, or into a folder named after
     the zip."""
     out = [folder / f / n for f in FOLDERS for n in NAMES]
     try:
-        unzipped = sorted((p for p in folder.glob("ModelPainter*") if p.is_dir()), key=lambda p: p.name, reverse=True)
+        unzipped = [p for z in ZIPS for p in sorted((p for p in folder.glob(z) if p.is_dir()), key=lambda p: p.name,
+                                                    reverse=True)]
     except OSError:
         unzipped = []
-    for d in unzipped:  # ModelPainter_0.2.0_x64-portable\Model Painter\Model Painter.exe, the newest first
+    for d in unzipped:  # ModelWorkshop_0.9.0_x64-portable\Model Workshop\Model Workshop.exe, the newest first
         out += [d / f / n for f in FOLDERS for n in NAMES] + [d / n for n in NAMES]
     return out
 
@@ -62,7 +69,7 @@ def found(path: Path) -> bool:
 
 
 def find(configured: str = "") -> Path | None:
-    """Model Painter's program: the one set in Settings when it's there, else the first found where it's put."""
+    """Model Workshop's program: the one set in Settings when it's there, else the first found where it's put."""
     if configured:
         p = Path(configured.strip().strip('"'))
         return p if found(p) else None

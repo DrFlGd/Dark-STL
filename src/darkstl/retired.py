@@ -1,7 +1,7 @@
 """What Dark STL's Finish and Cut tabs and its painted 3MF export left behind in saved settings.
 
-They moved to Model Painter (github.com/DrFlGd/Model-Painter) in 0.55.0: Dark STL hands a model over with
-Export › Export for Model Painter. A settings file, a saved variation or a bulk "Enhance with the current
+They moved to Model Workshop (github.com/DrFlGd/Model-Painter) in 0.55.0: Dark STL hands a model over with
+Export › Export for Model Workshop. A settings file, a saved variation or a bulk "Enhance with the current
 settings" preset written before then can still hold their settings. Everything that reads one goes through
 these, so those keys are ignored when read and left out when it's written again.
 """
