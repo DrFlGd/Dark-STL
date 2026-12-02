@@ -2,7 +2,7 @@
 
 Settings are one JSON file: the game folders the user added (and which game
 each is), extra texture folders, the Oodle DLL, where exports go, where Model
-Painter is and the page's own preferences (theme, layout). ``DARKSTL_HOME`` puts everything in
+Workshop is and the page's own preferences (theme, layout). ``DARKSTL_HOME`` puts everything in
 one folder instead (for tests and portable installs).
 """
 

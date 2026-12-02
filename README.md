@@ -380,11 +380,14 @@ it for Model Workshop (below): those moved there in 0.55.0.
 
 **Export**
 
-- **Export for Model Workshop**, at the top of the tab, writes a GLB with its textures and materials,
-  and **Open in Model Workshop** opens it there, to make it watertight, cut it or paint it (Dark STL
-  finds Model Workshop where its installer put it, or set it in *Settings › General*). For an animated
-  model it also carries the game's animations, so Model Workshop can pose it (*Include the animations*;
-  the original model only, since an enhanced one isn't weighted to its bones).
+- **Export for Model Workshop** (called Model Painter before its 0.9.0), at the top of the tab, writes
+  a GLB with every texture (colour, normal, height and detail normal maps) and its materials, and **Open
+  in Model Workshop** opens it there, to make it watertight, cut it, paint it or add relief (Dark STL
+  finds Model Workshop, or the older Model Painter, where its installer put it, or set it in *Settings ›
+  General*). For an animated model it also carries all the game's animations, so Model Workshop can pose
+  it (*Include the animations*; the original model only, since an enhanced one isn't weighted to its
+  bones). The file follows Model Workshop's
+  [interchange format](https://github.com/DrFlGd/Model-Painter/blob/main/docs/INTERCHANGE.md).
 - **Export** writes STL, OBJ, PLY or GLB, in millimetres by default, of the original or enhanced
   model. A GLB keeps the skeleton in the pose you made, so Blender opens it posed and rigged.
 

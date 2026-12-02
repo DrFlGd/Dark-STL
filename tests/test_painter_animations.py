@@ -173,8 +173,11 @@ def test_animations_are_left_out_when_asked_over_the_limit_or_without_weights(ho
     gltf, _ = read_glb(Path(plain["path"]))
     assert "animations" not in gltf and "matrix" in gltf["nodes"][1]
     # over the limit: what fits goes in, the rest is counted
-    bones = len(s.sessions[m["sid"]].model.rig.names)
-    monkeypatch.setattr(type(s), "ANIMATION_BONE_FRAMES", bones * FRAMES + 1)
+    from types import SimpleNamespace
+
+    every, _ = s._export_animations(s.sessions[m["sid"]], {}, None, SimpleNamespace(report=lambda *_a: None))
+    assert every[0].nbytes == every[1].nbytes > 0
+    monkeypatch.setattr(type(s), "ANIMATION_BYTES", every[0].nbytes + 1)
     out, gltf, _ = _export(s, m["sid"], tmp_path, pose=["a000_003000", 1])
     assert out["animations"] == 1 and out["animations_left_out"] == 1
     assert [c["name"] for c in gltf["animations"]] == ["a000_003000"]
@@ -225,4 +228,7 @@ def test_a_model_package_exports_the_same_animations(home, game, tmp_path):  # n
     want, _ = s._export_animations(SimpleNamespace(model=model), {}, None, job)
     assert left == 0 and [a.name for a in got] == [a.name for a in want] and len(got) == 2
     for a, b in zip(got, want):
-        assert np.allclose(a.times, b.times) and np.allclose(a.local, b.local, atol=1e-6)
+        assert np.allclose(a.times, b.times)
+        for (still_a, first_a, moving_a), (still_b, first_b, moving_b) in zip(a.baked, b.baked):
+            assert (still_a == still_b).all() and np.allclose(first_a, first_b, atol=1e-5)
+            assert np.allclose(moving_a, moving_b, atol=1e-5)

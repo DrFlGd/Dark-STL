@@ -48,18 +48,84 @@ class ExportOptions:
     # GLB with a skin: the model's animations, as the glTF's animations of the skeleton's nodes (Model Workshop
     # poses a model with them), see :class:`GlbAnimation`
     animations: list[GlbAnimation] = field(default_factory=list)
+    # GLB for Model Workshop, as its interchange format (docs/INTERCHANGE.md in DrFlGd/Model-Painter, version 1)
+    # says: each material's normal, height and detail normal maps (see :class:`MaterialMaps`), and the format's
+    # marker on the asset, with printSize when the Clean tab sized the model to print
+    maps: dict[int, MaterialMaps] = field(default_factory=dict)
+    interchange: bool = False
+    print_size: bool = False
+    generator: str = "Dark STL"
+
+
+INTERCHANGE_VERSION = 1  # Model Workshop's interchange format the GLB for it is written to
+
+
+@dataclass
+class MaterialMaps:
+    """A material's maps besides its colour, for a GLB: ``normal`` in glTF's convention already (see
+    :func:`gltf_normal_map`), ``height`` grey (see :func:`height_picture`, ``height_mid`` the grey that stays
+    on the surface), ``detail_normal`` (glTF's convention) repeated ``detail_repeat`` times across the UVs.
+    The same picture given to several materials (the same array) is written once."""
+
+    normal: np.ndarray | None = None
+    normal_repeat: tuple[float, float] = (1.0, 1.0)
+    height: np.ndarray | None = None
+    height_mid: float = 0.5
+    detail_normal: np.ndarray | None = None
+    detail_repeat: tuple[float, float] = (1.0, 1.0)
+
+
+def gltf_normal_map(rgba: np.ndarray, convention: str = "opengl") -> np.ndarray:
+    """A tangent-space normal map as glTF has it, (H, W, 3) uint8: X right in red, Y up in green (a DirectX
+    map's green turned over), and Z out of the surface rebuilt from them (a BC5 map has none, and games often
+    keep something else in blue)."""
+    f = np.asarray(rgba)
+    f = f.astype(np.float32) / 255.0 if f.dtype == np.uint8 else f.astype(np.float32)
+    if f.ndim == 2:
+        f = np.stack([f, f, f], axis=-1)
+    x = f[..., 0] * 2.0 - 1.0
+    y = f[..., 1] * 2.0 - 1.0
+    if convention == "directx":
+        y = -y
+    z = np.sqrt(np.clip(1.0 - x * x - y * y, 0.0, 1.0))
+    out = np.stack([x, y, z], axis=-1) * 0.5 + 0.5
+    return np.clip(np.rint(out * 255), 0, 255).astype(np.uint8)
+
+
+def height_picture(img: np.ndarray) -> np.ndarray:
+    """A height map as a grey picture: (H, W) uint8, or uint16 when it came as floating point; its red, or
+    its brightness when the channels differ."""
+    f = np.asarray(img)
+    wide = f.dtype != np.uint8
+    f = f.astype(np.float32) / 255.0 if f.dtype == np.uint8 else f.astype(np.float32)
+    lum = f[..., 0] if f.ndim == 3 else f
+    if f.ndim == 3 and f.shape[2] >= 3 and not np.allclose(f[..., 0], f[..., 1]):
+        lum = 0.2126 * f[..., 0] + 0.7152 * f[..., 1] + 0.0722 * f[..., 2]
+    lum = np.clip(lum, 0.0, 1.0)
+    return (np.rint(lum * 65535).astype(np.uint16) if wide else np.rint(lum * 255).astype(np.uint8))
 
 
 @dataclass
 class GlbAnimation:
     """An animation for a GLB: every bone's local matrix at each frame, the bones in the order of
     ``ExportOptions.skeleton``'s names (each relative to its parent; a root's in the export frame, so moved as
-    the skeleton is), in metres, Z up. ``times`` are the frames' times in seconds."""
+    the skeleton is), in metres, Z up. ``times`` are the frames' times in seconds. :func:`bake_animation`
+    turns the matrices into the glTF's keys at once, so many animations fit in memory."""
 
     name: str
     times: np.ndarray  # (F,)
-    local: np.ndarray  # (F, B, 4, 4)
+    local: np.ndarray | None  # (F, B, 4, 4); None once baked
     extras: dict = field(default_factory=dict)  # kept as the animation's glTF extras (frame rate, source)
+    # per path (translation, rotation, scale): (still (B,), first (B, k), moving (F, m, k)) in the glTF's frame
+    baked: list | None = field(default=None, repr=False)
+    scale: float = 1.0  # the glTF's units per metre the keys were baked for
+
+    @property
+    def nbytes(self) -> int:
+        """Bytes its keys take in the GLB (baked)."""
+        if self.baked is None:
+            return 0
+        return sum(moving.nbytes + int(still.sum()) * first.shape[1] * 4 for still, first, moving in self.baked)
 
 
 def export_mesh(mesh: TriMesh, path: str | Path, options: ExportOptions | None = None) -> Path:
@@ -255,6 +321,28 @@ def write_glb(mesh: TriMesh, path: Path, options: ExportOptions) -> None:
     uv_acc = add_accessor(uv, "VEC2", 5126, 34962) if uv is not None else None
 
     images, textures, materials, primitives = [], [], [], []
+    written: dict[int, tuple[np.ndarray, int]] = {}  # a picture (by identity) -> its texture, each written once
+    extensions: set[str] = set()
+
+    def add_texture(arr: np.ndarray) -> int:
+        known = written.get(id(arr))
+        if known is not None and known[0] is arr:
+            return known[1]
+        buf = io.BytesIO()
+        pic = arr if arr.dtype in (np.uint8, np.uint16) else np.clip(arr * 255, 0, 255).astype(np.uint8)
+        Image.fromarray(pic).save(buf, format="PNG")
+        images.append({"bufferView": add_view(buf.getvalue()), "mimeType": "image/png"})
+        textures.append({"source": len(images) - 1})
+        written[id(arr)] = (arr, len(textures) - 1)
+        return len(textures) - 1
+
+    def repeated(info: dict, repeat) -> dict:
+        u, v = (float(x) for x in repeat)
+        if abs(u - 1) > 1e-9 or abs(v - 1) > 1e-9:
+            info["extensions"] = {"KHR_texture_transform": {"scale": [u, v]}}
+            extensions.add("KHR_texture_transform")
+        return info
+
     for mat in np.unique(mesh.face_material):
         sel = mesh.face_material == mat
         idx = inv[sel].astype(np.uint32).reshape(-1)
@@ -263,12 +351,20 @@ def write_glb(mesh: TriMesh, path: Path, options: ExportOptions) -> None:
                     "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 1.0}}
         img = options.textures.get(int(mat))
         if img is not None and uv_acc is not None:
-            buf = io.BytesIO()
-            arr = img if img.dtype == np.uint8 else np.clip(img * 255, 0, 255).astype(np.uint8)
-            Image.fromarray(arr).save(buf, format="PNG")
-            images.append({"bufferView": add_view(buf.getvalue()), "mimeType": "image/png"})
-            textures.append({"source": len(images) - 1})
-            material["pbrMetallicRoughness"]["baseColorTexture"] = {"index": len(textures) - 1}
+            material["pbrMetallicRoughness"]["baseColorTexture"] = {"index": add_texture(img), "texCoord": 0}
+        maps = options.maps.get(int(mat))
+        if maps is not None and uv_acc is not None:
+            if maps.normal is not None:
+                material["normalTexture"] = repeated({"index": add_texture(maps.normal), "texCoord": 0}, maps.normal_repeat)
+            ours = {}
+            if maps.height is not None:
+                ours["height"] = {"index": add_texture(maps.height), "texCoord": 0, "midLevel": float(maps.height_mid),
+                                  "repeat": [1, 1]}
+            if maps.detail_normal is not None:
+                ours["detailNormal"] = {"index": add_texture(maps.detail_normal), "texCoord": 0,
+                                        "repeat": [float(x) for x in maps.detail_repeat], "strength": 1}
+            if ours:
+                material["extras"] = {"modelWorkshop": ours}
         materials.append(material)
         attrs = {"POSITION": pos_acc, "NORMAL": nrm_acc}
         if uv_acc is not None:
@@ -288,8 +384,11 @@ def write_glb(mesh: TriMesh, path: Path, options: ExportOptions) -> None:
             nodes[0]["skin"] = 0
             if options.animations and not _cycles(_parents(options.skeleton)):
                 animations = _glb_animations(options, skin_json["joints"], nodes, scale, add_view, accessors)
+    asset = {"version": "2.0", "generator": options.generator}
+    if options.interchange:
+        asset["extras"] = {"modelWorkshop": {"version": INTERCHANGE_VERSION, **({"printSize": True} if options.print_size else {})}}
     gltf = {
-        "asset": {"version": "2.0", "generator": "Dark STL"},
+        "asset": asset,
         "scene": 0,
         "scenes": [{"nodes": scene_nodes}],
         "nodes": nodes,
@@ -306,6 +405,10 @@ def write_glb(mesh: TriMesh, path: Path, options: ExportOptions) -> None:
     if images:
         gltf["images"] = images
         gltf["textures"] = textures
+    if extensions:
+        gltf["extensionsUsed"] = sorted(extensions)
+    if len(blob) + 4096 >= 1 << 32:
+        raise ValueError("The GLB would pass 4 GB, the most a GLB can hold: export fewer animations or smaller textures")
     js = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
     js += b" " * ((-len(js)) % 4)
     while len(blob) % 4:
@@ -384,48 +487,72 @@ def _parents(skeleton: tuple) -> list[int]:
 ANIMATION_PATHS = (("translation", "VEC3", 3), ("rotation", "VEC4", 4), ("scale", "VEC3", 3))
 
 
+def bake_animation(anim: GlbAnimation, scale: float = 1.0) -> GlbAnimation:
+    """``anim``'s matrices as the glTF's keys (in its frame, ``scale`` units per metre): per path, which bones
+    hold still, each bone's first key, and every frame of the bones that move. Drops the matrices."""
+    if anim.baked is not None:
+        return anim
+    conv, conv_i = _glb_frame(scale)
+    local = np.asarray(anim.local, np.float64)
+    local = local.reshape(len(local), -1, 4, 4)
+    trs = _trs(conv @ local @ conv_i)
+    trs[1] = _continuous(trs[1])
+    baked = []
+    for v in trs:
+        v = v.astype(np.float32)
+        still = np.all(np.abs(v - v[:1]) <= 1e-6, axis=(0, 2))
+        baked.append((still, np.ascontiguousarray(v[0]), np.ascontiguousarray(v[:, ~still])))
+    anim.baked, anim.local, anim.scale = baked, None, scale
+    return anim
+
+
 def _glb_animations(options: ExportOptions, joints: list[int], nodes: list, scale: float, add_view,
                     accessors: list) -> list[dict]:
     """The glTF animations of ``options.animations``: per bone, its translation, rotation and scale at each
     frame (LINEAR, as three.js's GLTFLoader reads them into clips). A track that holds still is one key; a
     bone's track that holds still at the rest pose in every animation is left out of them all."""
-    conv, conv_i = _glb_frame(scale)
     n = len(joints)
     rest = np.stack([np.array(nodes[j]["matrix"], np.float64).reshape(4, 4).T for j in joints])
     rest_trs = _trs(rest[None])  # each (1, B, k)
     clips = []
     for anim in options.animations:
-        local = np.asarray(anim.local, np.float64).reshape(-1, n, 4, 4)
-        times = np.asarray(anim.times, np.float64).reshape(-1)[:len(local)]
-        if not len(local) or len(times) != len(local):
+        if anim.baked is None:
+            if anim.local is None or not len(anim.local):
+                continue
+            bake_animation(anim, scale)
+        elif abs(anim.scale - scale) > 1e-9:
+            raise ValueError(f"{anim.name} was baked for another scale")
+        times = np.asarray(anim.times, np.float32).reshape(-1)
+        if not len(times) or anim.baked[0][0].shape[0] != n or any(m.shape[1] and len(m) != len(times)
+                                                                      for _s, _f, m in anim.baked):
             continue
-        trs = _trs(conv @ local @ conv_i)
-        trs[1] = _continuous(trs[1])
-        still = [np.all(np.abs(v - v[:1]) <= 1e-6, axis=(0, 2)) for v in trs]  # (B,) per path
-        clips.append((anim, times.astype(np.float32), trs, still))
+        clips.append((anim, times))
     if not clips:
         return []
     # a track left out everywhere: still in every animation, where the rest pose has it
     keep = []
     for k in range(3):
         left = np.ones(n, bool)
-        for _anim, _t, trs, still in clips:
-            v, r = trs[k][0], rest_trs[k][0]
-            same = np.all(np.abs(v - r) <= 1e-6, axis=1)
+        r = rest_trs[k][0]
+        for anim, _t in clips:
+            still, first, _m = anim.baked[k]
+            same = np.all(np.abs(first - r) <= 1e-6, axis=1)
             if k == 1:
-                same |= np.all(np.abs(v + r) <= 1e-6, axis=1)  # q and -q are the same turn
-            left &= still[k] & same
+                same |= np.all(np.abs(first + r) <= 1e-6, axis=1)  # q and -q are the same turn
+            left &= still & same
         keep.append(~left)
     out = []
     one_key = None
-    for anim, times, trs, still in clips:
+    for anim, times in clips:
         data = bytearray()
         outputs = []  # (bone, path, accessor type, byte offset in the animation's view, keys)
+        column = [np.cumsum(~still) - 1 for still, _f, _m in anim.baked]  # a moving bone's place in ``moving``
         for b in range(n):
             for k, (path_name, kind, _w) in enumerate(ANIMATION_PATHS):
                 if not keep[k][b]:
                     continue
-                values = trs[k][:1, b] if still[k][b] else trs[k][:, b]
+                still, first, moving = anim.baked[k]
+                values = first[b:b + 1] if still[b] or len(times) == 1 else moving[:, column[k][b]]
                 outputs.append((b, path_name, kind, len(data), len(values)))
                 data.extend(np.ascontiguousarray(values, np.float32).tobytes())
         if not outputs:

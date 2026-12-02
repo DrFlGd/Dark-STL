@@ -39,7 +39,8 @@ from .. import posing
 from .. import retired
 from .. import variations
 from ..errors import FormatError
-from ..export import FORMATS, PAINTED_3MF_MOVED, ExportOptions, GlbAnimation, export_mesh
+from ..export import (FORMATS, PAINTED_3MF_MOVED, ExportOptions, GlbAnimation, MaterialMaps, bake_animation, export_mesh,
+                      gltf_normal_map, height_picture)
 from ..geometry.mesh import TriMesh
 from ..library import OTHER_MODELS, Library, Snapshot, detect_game, folder_relation, known_games
 from ..library_collections import Collections
@@ -3833,9 +3834,10 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         return variations.thumb_of(folder, str(args.get("id") or ""))
 
     PRESETS = {"painter": "For Model Workshop"}  # one-click exports: what each writes is set in cmd_export
-    # what a GLB keeps of a model's animations at most, in bones times frames (about 40 MB of keys before the
-    # tracks that hold still are cut down to one key): the animation posed first, then the rest in the game's order
-    ANIMATION_BONE_FRAMES = 1_000_000
+    # what a GLB keeps of a model's animations at most: every one, up to this many bytes of keys (after the
+    # tracks that hold still are cut down to one key), the animation posed first, then the rest in the game's
+    # order; a GLB can't pass 4 GB, and Model Workshop reads it whole into memory
+    ANIMATION_BYTES = 1 << 30
 
     def cmd_export(self, args: dict) -> dict:
         """Export the model shown (``which``: original or enhanced) in a ``format`` and ``units``, or as a
@@ -3878,12 +3880,17 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
             opts = ExportOptions(scale=scale, material_names=[m.name for m in model.materials], progress=job.report)
             if args.get("textures", True) and ext in (".obj", ".glb"):
                 opts.textures = _albedo(model, mesh)
+            if preset == "painter":  # Model Workshop's interchange format: every texture role, and its marker
+                job.report(0.05, "Normal and height maps")
+                opts.maps = _material_maps(model, mesh)
+                opts.interchange, opts.generator = True, f"Dark STL {__version__}"
+                opts.print_size = _print_sized(session, which, args)
             out_mesh = mesh
             out = {}
             if ext == ".glb":  # the skeleton too, standing in the pose the mesh is in
                 out_mesh, opts.skeleton, opts.skin, affine = self._export_skeleton(session, which, args, mesh)
                 if with_animations and opts.skin is not None:
-                    opts.animations, left_out = self._export_animations(session, args, affine, job)
+                    opts.animations, left_out = self._export_animations(session, args, affine, job, scale / 1000.0)
                     out = {"animations": len(opts.animations), "animations_left_out": left_out}
                 elif with_animations and model.animations is not None:
                     out = {"animations": 0, "animations_note": "The enhanced model's vertices are new, so they aren't "
@@ -3940,10 +3947,11 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         return mesh, (list(rig.names), rig.parents, world), skin, affine
 
     def _export_animations(self, session: Session, args: dict, affine: np.ndarray | None,
-                           job: Job) -> tuple[list[GlbAnimation], int]:
+                           job: Job, scale: float = 1.0) -> tuple[list[GlbAnimation], int]:
         """The model's animations for a GLB, every bone's local matrix at each frame (bones an animation doesn't
         move keep their bind pose, as the Pose tab poses them), the roots moved by the Clean tab's ``affine`` as the
-        skeleton is; and how many were left out: over :attr:`ANIMATION_BONE_FRAMES`, or unreadable. The animation
+        skeleton is, baked into the GLB's keys (``scale``: its units per metre) as each is read; and how many were
+        left out: past :attr:`ANIMATION_BYTES`, or unreadable. The animation
         the model is posed in comes first."""
         model = session.model
         rig, anims = model.rig, model.animations
@@ -3960,13 +3968,10 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         index = {n: i for i, n in enumerate(rig.names)}
         roots = np.array([int(p) < 0 or int(p) >= bones or int(p) == i for i, p in enumerate(rig.parents)], bool)
         bind = np.asarray(rig.bind_local, np.float64).reshape(-1, 4, 4)
-        out, left_out, budget = [], 0, self.ANIMATION_BONE_FRAMES
+        out, left_out, budget = [], 0, self.ANIMATION_BYTES
         for n, info in enumerate(infos):
             job.report(0.2 + 0.6 * n / len(infos), f"Animation {n + 1:,} of {len(infos):,} ({info.name})")
             frames = int(info.frames)
-            if frames * bones > budget:
-                left_out += 1
-                continue
             try:
                 if rig.pose_all is not None:
                     names, local = rig.pose_all(info.name)
@@ -3988,11 +3993,15 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
             duration = float(getattr(info, "duration", 0) or 0)
             if fps <= 0:
                 fps = (len(full) - 1) / duration if duration > 0 and len(full) > 1 else 30.0
-            budget -= len(full) * bones
             extras = {"fps": round(fps, 3)}
             if getattr(info, "source", ""):
                 extras["source"] = str(info.source)
-            out.append(GlbAnimation(str(info.name), np.arange(len(full)) / fps, full, extras))
+            anim = bake_animation(GlbAnimation(str(info.name), np.arange(len(full)) / fps, full, extras), scale)
+            if anim.nbytes > budget:
+                left_out += 1
+                continue
+            budget -= anim.nbytes
+            out.append(anim)
         return out, left_out
 
     def _forget_models(self) -> None:
@@ -4097,9 +4106,74 @@ def _shown_kind(which: str) -> None:
     (moved to Model Workshop in 0.55.0)."""
     if which in ("finished", "pieces"):
         raise AppError("Finish and Cut moved to Model Workshop: export the Original or Enhanced model for Model "
-                       "Painter (Export tab) to make it watertight or cut it there.")
+                       "Workshop (Export tab) to make it watertight or cut it there.")
     if which not in ("original", "enhanced"):
         raise AppError(f"There's no '{which}' model: show the Original or Enhanced model.")
+
+
+def _material_maps(model: SourceModel, mesh: TriMesh) -> dict[int, MaterialMaps]:
+    """Each material's normal, height and detail normal maps for Model Workshop's GLB, as its interchange format
+    has them: normal maps in glTF's convention (a DirectX map's green turned over, Z rebuilt), the convention
+    the importer says or else the one the map's slopes show (as Enhance finds it); height maps grey. A
+    texture several materials use is made once."""
+    from ..textures import heightmap as hm
+
+    made: dict[tuple, np.ndarray | None] = {}
+
+    def normal(key: str | None, green: str | None) -> np.ndarray | None:
+        if not key or key not in model.textures:
+            return None
+        if (key, "n") not in made:
+            try:
+                img = model.textures[key].decode()
+                convention = green or None
+                if convention not in ("directx", "opengl"):
+                    step = max(1, max(img.shape[:2]) // 2048)  # big maps: every other texel shows it as well
+                    convention = hm.detect_convention(img[::step, ::step])[0]
+                made[(key, "n")] = gltf_normal_map(img, convention)
+            except Exception:  # noqa: BLE001 - exported without that texture
+                made[(key, "n")] = None
+        return made[(key, "n")]
+
+    def height(key: str | None) -> np.ndarray | None:
+        if not key or key not in model.textures:
+            return None
+        if (key, "h") not in made:
+            try:
+                made[(key, "h")] = height_picture(model.textures[key].decode())
+            except Exception:  # noqa: BLE001 - exported without that texture
+                made[(key, "h")] = None
+        return made[(key, "h")]
+
+    out = {}
+    for m in np.unique(mesh.face_material):
+        m = int(m)
+        if m >= len(model.materials):
+            continue
+        info = model.materials[m]
+        maps = MaterialMaps(normal=normal(info.normal, info.normal_green), normal_repeat=tuple(info.normal_scale),
+                            height=height(info.height),
+                            detail_normal=normal(info.detail_normal, info.normal_green),
+                            detail_repeat=tuple(info.detail_scale))
+        if maps.normal is not None or maps.height is not None or maps.detail_normal is not None:
+            out[m] = maps
+    return out
+
+
+def _print_sized(session, which: str, args: dict) -> bool:
+    """Whether the Clean tab sized the model exported to print (a print height or a scale): Model Workshop
+    then keeps its size."""
+    steps = (getattr(session.result, "made_with", None) or {}).get("clean") if which == "enhanced" else args.get("clean")
+    if isinstance(steps, str):
+        try:
+            steps = json.loads(steps)
+        except ValueError:
+            steps = None
+    for step in steps or []:
+        if isinstance(step, dict) and step.get("op") == "transform":
+            if float(step.get("height_mm") or 0) > 0 or float(step.get("scale") or 1) != 1:
+                return True
+    return False
 
 
 def _albedo(model: SourceModel, mesh: TriMesh) -> dict[int, np.ndarray]:

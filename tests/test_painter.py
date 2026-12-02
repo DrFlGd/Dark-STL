@@ -146,3 +146,70 @@ def test_model_painter_is_started_with_the_file(tmp_path):
     where, given = said.read_text().split("|")
     assert Path(where).resolve() == tmp_path.resolve()  # started in its own folder
     assert given == str(model)  # with the file
+
+
+def _picture(gltf: dict, blob: bytes, texture: int) -> np.ndarray:
+    import io
+
+    from PIL import Image
+
+    view = gltf["bufferViews"][gltf["images"][gltf["textures"][texture]["source"]]["bufferView"]]
+    return np.asarray(Image.open(io.BytesIO(blob[view.get("byteOffset", 0):view.get("byteOffset", 0) + view["byteLength"]])))
+
+
+def test_the_painter_preset_writes_model_workshops_interchange_format(service, tmp_path):  # noqa: F811
+    """Model Workshop's interchange format (docs/INTERCHANGE.md in Model-Painter, version 1): its marker on the
+    asset, with printSize once the Clean tab sizes the model, and the normal map in glTF's convention (this
+    weapon's is DirectX style: its green turned over). A plain GLB stays plain glTF."""
+    from darkstl import __version__
+    from test_heightmap import encode_normals
+    from test_pipeline import bump_height
+
+    m = opened(service)
+    out = tmp_path / "out"
+    r = wait(service, service.call("export", {"sid": m["sid"], "which": "original", "preset": "painter", "folder": str(out)})["job"])
+    gltf, blob = read_glb(Path(r["path"]))
+    assert gltf["asset"]["generator"] == f"Dark STL {__version__}"
+    assert gltf["asset"]["extras"] == {"modelWorkshop": {"version": 1}}
+    mat = gltf["materials"][0]
+    assert mat["normalTexture"]["texCoord"] == 0 and "extensions" not in mat["normalTexture"]
+    got = _picture(gltf, blob, mat["normalTexture"]["index"]).astype(int)
+    want = encode_normals(bump_height(), "opengl")[..., :3].astype(int)
+    assert got.shape == want.shape and np.abs(got - want).max() <= 2
+    assert np.abs(got[..., 1] - encode_normals(bump_height(), "directx")[..., 1]).max() > 50  # (turned over)
+    # sized to print on the Clean tab: Model Workshop keeps its size
+    sized = wait(service, service.call("export", {"sid": m["sid"], "which": "original", "preset": "painter",
+                                                  "folder": str(out), "clean": [{"op": "transform", "height_mm": 150}]})["job"])
+    assert read_glb(Path(sized["path"]))[0]["asset"]["extras"]["modelWorkshop"] == {"version": 1, "printSize": True}
+    # a plain GLB has its colour only, and no marker
+    plain = wait(service, service.call("export", {"sid": m["sid"], "which": "original", "format": ".glb", "units": "mm",
+                                                  "folder": str(out), "name": "plain"})["job"])
+    gltf, _ = read_glb(Path(plain["path"]))
+    assert "extras" not in gltf["asset"] and "normalTexture" not in gltf["materials"][0]
+
+
+def test_material_maps_in_the_glb(tmp_path):
+    """Normal maps tiled with KHR_texture_transform, height and detail normal maps under the material's
+    extras.modelWorkshop, and a picture two materials share written once."""
+    from darkstl import export
+    from darkstl.geometry.mesh import TriMesh
+
+    v = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], float)
+    mesh = TriMesh(v, np.array([[0, 1, 2], [0, 2, 3]]), corner_uvs=np.array([[[0, 0], [1, 0], [1, 1]], [[0, 0], [1, 1], [0, 1]]], np.float32),
+                   face_material=np.array([0, 1]))
+    flat = export.gltf_normal_map(np.dstack([np.full((4, 4), 128, np.uint8)] * 2 + [np.zeros((4, 4), np.uint8)] * 2))
+    assert (flat[..., 2] == 255).all()  # a BC5 map (no blue) gets its Z back
+    heights = export.height_picture(np.linspace(0, 1, 16, dtype=np.float32).reshape(4, 4))
+    assert heights.dtype == np.uint16 and heights.max() == 65535
+    maps = {0: export.MaterialMaps(normal=flat, normal_repeat=(2, 3), height=heights, detail_normal=flat, detail_repeat=(8, 8)),
+            1: export.MaterialMaps(normal=flat)}
+    path = export.export_mesh(mesh, tmp_path / "m.glb", export.ExportOptions(scale=1000, maps=maps, interchange=True))
+    gltf, blob = read_glb(path)
+    a, b = gltf["materials"]
+    assert a["normalTexture"]["extensions"] == {"KHR_texture_transform": {"scale": [2.0, 3.0]}}
+    assert gltf["extensionsUsed"] == ["KHR_texture_transform"] and "extensionsRequired" not in gltf
+    ours = a["extras"]["modelWorkshop"]
+    assert ours["height"]["midLevel"] == 0.5 and ours["detailNormal"]["repeat"] == [8.0, 8.0]
+    assert _picture(gltf, blob, ours["height"]["index"]).dtype == np.uint16
+    assert b["normalTexture"]["index"] == a["normalTexture"]["index"] == ours["detailNormal"]["index"]
+    assert len(gltf["images"]) == 2  # the normal map once, the heights once

@@ -301,7 +301,7 @@ the tests call directly.
   (github.com/DrFlGd/Model-Painter). The Export tab's *Export for Model Workshop* writes the model
   shown as a GLB with its textures and materials, Y up, in metres, named
   `<model>_for_workshop.glb` (the `painter` preset of the `export` command), and *Open in Model
-  Painter* (beside *Show in folder*) starts Model Workshop with the file, which opens it as the
+  Workshop* (beside *Show in folder*) starts Model Workshop with the file, which opens it as the
   model it was started with. Where Model Workshop is: Settings › Model Workshop, or found by
   itself (`app/painter.py`: the per-user installer's folder, Program Files, or the portable
   zip's folder beside Dark STL's own or in Downloads). The engine checks the program and the
@@ -1246,14 +1246,33 @@ on the command line says to export a `.glb` for Model Workshop and stops.
 
 ### The GLB Model Workshop reads (Export for Model Workshop)
 
-This file is the only way models get from Dark STL to Model Workshop, so treat what is in it as a
-contract between the two apps. If you change anything below, change Model Workshop's GLB reader as
-well (its posing of rigged models is on Model Workshop's `feat/clean-pose` branch, December 2026).
-Written by `export.write_glb`, and from the app by `Service.cmd_export` with `preset: "painter"`.
+This file is the only way models get from Dark STL to Model Workshop (called Model Painter before its
+0.9.0), so treat what is in it as a contract between the two apps. Its format is **Model Workshop's
+interchange format, version 1**, specified in
+[docs/INTERCHANGE.md](https://github.com/DrFlGd/Model-Painter/blob/main/docs/INTERCHANGE.md) in
+Model Workshop's repository (which also ships it in every install). That page is the authority; this
+section says how Dark STL writes it. A change to either side goes through that spec first. Written by
+`export.write_glb`, and from the app by `Service.cmd_export` with `preset: "painter"` (Jerred asked on
+2026-12-02 for every texture and every animation to go in by default, rather than picking them at export).
 
-- **Mesh**: one mesh node (node 0), a primitive per material, `POSITION`, `NORMAL`, `TEXCOORD_0`,
-  the albedo as an embedded PNG `baseColorTexture`. Y up, in metres (glTF's unit). The mesh is the
-  model as shown, after its parts, pose, bone turns and the Clean tab's steps.
+- **Marker**: `asset.generator` is `Dark STL <version>`, and `asset.extras.modelWorkshop` is
+  `{"version": 1}`, with `"printSize": true` when the Clean tab's transform sized the model to print (a
+  print height or a scale). A plain GLB from *Save a file* has no marker and only the colour textures.
+- **Mesh**: one mesh node (node 0), a primitive per material, `POSITION`, `NORMAL`, `TEXCOORD_0`.
+  Y up, in metres (glTF's unit). The mesh is the model as shown, after its parts, pose, bone turns and
+  the Clean tab's steps.
+- **Textures** (`service._material_maps`), each picture an embedded PNG written once however many
+  materials use it:
+  - colour: `pbrMetallicRoughness.baseColorTexture` (metallic 0, roughness 1);
+  - normal map: `normalTexture`, in glTF's convention (`export.gltf_normal_map`): green up (a DirectX
+    map's green turned over; the convention is the importer's `Material.normal_green`, else detected
+    from the map's slopes as Enhance does), and Z rebuilt from X and Y (BC5 maps have none). Tiling
+    (`Material.normal_scale`) is `KHR_texture_transform`, in `extensionsUsed`, never required;
+  - height map: `extras.modelWorkshop.height` on the material, grey (8-bit, or 16-bit from a floating
+    point source), `midLevel` 0.5, `repeat` [1, 1];
+  - detail normal map: `extras.modelWorkshop.detailNormal`, same convention as the normal map, `repeat`
+    from `Material.detail_scale`, `strength` 1.
+  Specular masks aren't written (the spec has no place for them yet).
 - **Skeleton and skin**: the rig's bones are nodes in the rig's order, with their hierarchy. The rest
   pose is **the pose the mesh is exported in**, not the game's bind pose, and the inverse bind
   matrices are that pose's own, so the mesh shows as exported until an animation plays.
@@ -1274,9 +1293,10 @@ Written by `export.write_glb`, and from the app by `Service.cmd_export` with `pr
     doesn't allow `matrix` on an animated node. Without animations they keep `matrix` as before.
   - Kept small: a track that holds still is written as one key at time 0. A bone's track that holds
     still at the rest value in every clip is left out of all of them.
-  - At most `Service.ANIMATION_BONE_FRAMES` (1,000,000 bones x frames, about 40 MB of keys before
-    still tracks shrink). The animation the model is posed in goes first, then the rest in the game's
-    order. Animations that don't fit, or can't be read, are counted in the export result's
+  - Every animation goes in, baked into keys as it's read (`export.bake_animation`) so thousands fit in
+    memory, up to `Service.ANIMATION_BYTES` (1 GB of keys, a safety limit: a GLB can't pass 4 GB and
+    Model Workshop reads it whole). The animation the model is posed in goes first, then the rest in the
+    game's order. Any that don't fit, or can't be read, are counted in the export result's
     `animations_left_out`, and the Export tab says how many.
   - Only written with a skin, so only for the original model. For an enhanced export the result has
     `animations: 0` and an `animations_note` telling the user to export the original. A model without
@@ -1646,18 +1666,24 @@ The plan is in Reading id Tech 6/7/8 files above.
 
 On 2026-12-02 Jerred chose to keep the two apps in step (Dark STL was the reason Model Workshop was
 made) by dividing the work. Dark STL reads games and their animations, and keeps Enhance. Model
-Painter takes over cleaning a model and posing rigged models, the way it took Finish and Cut in Phase
+Workshop takes over cleaning a model and posing rigged models, the way it took Finish and Cut in Phase
 8. Model Workshop also plans to bring over Dark STL's Mesh and Displace for its relief tools. Its
 side is built in DrFlGd/Model-Painter (branch `feat/clean-pose`).
 
 - [x] Export for Model Workshop carries the model's animations, so Model Workshop can pose with the
       game's own animations (Dark-STL#98; the contract is in The GLB Model Workshop reads, above)
+- [x] Model Painter renamed Model Workshop (its 0.9.0): Dark STL's Export tab, Settings and messages say
+      so, and the finder looks for both programs (`app/painter.py`; internal keys such as the `painter`
+      preset and the `model_painter` setting are kept)
+- [x] The GLB written to Model Workshop's interchange format, version 1 (`docs/INTERCHANGE.md` in
+      Model-Painter): its marker, printSize, normal maps in glTF's convention, height and detail normal
+      maps, every texture and every animation by default (Jerred, 2026-12-02)
 - [ ] Model Workshop's Clean and Pose (in Model Workshop: read the skeleton, skin and animations of this
       GLB, play or pick a frame, turn bones)
 - [ ] Once Model Workshop's Clean, Pose and Enhance match Dark STL's, ask Jerred whether Dark STL retires
       its own tabs (as 0.55.0 retired Finish and Cut: `retired.py`, the Export tab as the way across)
-- [ ] Possible follow-ups, not asked for yet: choose which animations go in the GLB (all of a FromSoftware
-      player's thousands don't fit); bake bone turns into the animations too
+- [ ] Possible follow-ups, not asked for yet: bake bone turns into the animations too; a tangent
+      (`TANGENT`) per vertex, so normal maps don't rely on the reader's MikkTSpace
 
 ### Phase 11: the December 2026 review
 
@@ -1775,7 +1801,7 @@ it was built as Phase 5.
   synthetic motions; motion trees, additive layers and animations kept in `.motbank` /
   `.motfsm2` setups (rather than in the motlists themselves) are not used.
 - Exports are as watertight as the game's model: Model Workshop makes them so (Export for Model
-  Painter); most slicers repair the rest.
+  Workshop); most slicers repair the rest.
 - Keeping thin parts measures room on the evenly spaced mesh, so parts thinner than about two
   vertex spacings are handled by the repair step rather than the cap, and lose more of their
   relief there. The Thickness shading counts an open part (most game parts have openings at
