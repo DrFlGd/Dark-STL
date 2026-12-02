@@ -546,6 +546,7 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         self.cache = Path(cache)
         self.snapshots = Path(cache) / "library"  # what each folder's last scan found (library.Snapshot)
         self.collect_plans: OrderedDict[str, tuple[float, collect.Plan]] = OrderedDict()  # by _plan_key()
+        self.originals_info: dict[str, tuple[float, dict]] = {}  # see _originals_summary
         self.unpack_plans: dict[tuple, Any] = {}  # unpack.Plan by (game folder, destination), the last few
         self.part_models: OrderedDict[tuple, SourceModel] = OrderedDict()  # models opened to assemble configurations
         configs.set_user_folder((config.path.parent if config.path else config_dir()) / "configurations")
@@ -1079,6 +1080,9 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
             for f in g["folders"]:
                 f["collected"] = self._is_collection(Path(f["path"]))
                 f["packed"] = self._packed(Path(f["path"]), g["name"]) if not f["collected"] else None
+            originals = self._originals_summary(g["name"])
+            if originals is not None:
+                g["originals"] = originals
         return {"scanning": self.scanning > 0, "games": games, "total": sum(g["count"] for g in games)}
 
     def cmd_game_installs(self, args: dict) -> dict:
@@ -1309,7 +1313,11 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
             raise AppError(f"Choose a folder outside the one it's in now ({old}).")
         with self.lock:
             moving = [(r, g) for r, g in self.library.roots.items() if _is_under(r, old) and r.is_dir()]
-        if not args.get("move", True) or not moving:
+        try:  # the original files kept beside packages (not listed in the library) go with them
+            originals = [p for p in old.iterdir() if p.is_dir() and collect.read_originals(p) is not None]
+        except OSError:
+            originals = []
+        if not args.get("move", True) or not (moving or originals):
             self.config.library_dir = str(target)
             self.config.save()
             return {"job": None, "library_dir": str(target)}
@@ -1323,6 +1331,11 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
                     collect.write_manifest(root, game)
                 collect.move_folder(root, dest)
                 moved.append((dest, game))
+            for i, folder in enumerate(originals):
+                job.report(i / len(originals), f"Moving {folder.name}")
+                collect.move_originals(folder, target / folder.name)
+            with self.lock:
+                self.originals_info.clear()
             self.config.library_dir = str(target)
             self.config.save()
             return self._scan_into(job, moved, [r for r, _g in moving])
@@ -1454,7 +1467,7 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
     # ------------------------------------------------------------ collecting into the app's library
 
     COLLECT_ARGS = ("ids", "game", "category", "group", "q", "lod", "textures", "animations", "player_animations",
-                    "lod_copies", "extras", "packages")
+                    "lod_copies", "extras", "packages", "originals")
     KEEP_PLAN_SECONDS = 600  # a plan worked out for the Collect dialog is used by its Copy button
 
     def _plan_key(self, args: dict) -> str:
@@ -1495,8 +1508,10 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
                 if e is not None:
                     entries.append(e)
             if not args.get("ids") and args.get("game"):
+                # keeping the original files: the game's own copy of each model, whether written as a package or not
+                originals = bool(args.get("keep_originals") or args.get("originals"))
                 entries = self.library.query(str(args["game"]), args.get("category") or None, args.get("group") or None,
-                                             str(args.get("q") or ""), bool(args.get("lod")))
+                                             str(args.get("q") or ""), bool(args.get("lod")), copies=not originals)
             roots = [r for r, g in self.library.roots.items()]
         entries = [e for e in entries if not self._is_collection(self.library.root_of(e) or e.path.parent)]
         return entries, roots
@@ -1539,8 +1554,9 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         if job is not None:
             n = len(entries)
             progress = lambda i, name: job.report(i / max(n, 1), f"Reading model {i + 1:,} of {n:,}: {name}")  # noqa: E731
+        folder = collect.originals_folder(self.config.library_folder, games[0]) if args.get("originals") else None
         return collect.plan(self.config.library_folder, games[0], entries, game_roots, options, related, extras,
-                            progress, found_configs)
+                            progress, found_configs, folder)
 
     def _expand_configs(self, entries: list[CatalogEntry]) -> tuple[list[CatalogEntry], dict[Path, set]]:
         """A configurable model stands for its base and every part that fits it. Also returns, for each file,
@@ -1595,13 +1611,20 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         what importing the models as model packages would write instead."""
         if args.get("packages"):
             summary = self._package_plan(args)
-            if args.get("all_textures"):  # and every texture of the game: listed, and a sample measured
+            if args.get("all_textures") or args.get("keep_originals"):
                 def plan(job: Job | None) -> dict:
-                    return {**summary, "textures": self._texture_plan(summary["game"], job)}
+                    out = dict(summary)
+                    if args.get("keep_originals") and summary["models"]:  # the original files to keep beside them
+                        out["originals"] = self._collect_plan(self._originals_args(args), job).summary()
+                    if args.get("all_textures"):  # and every texture of the game: listed, and a sample measured
+                        out["textures"] = self._texture_plan(summary["game"], job)
+                    return out
 
                 if not args.get("job"):
                     return plan(None)
-                return {"job": self.jobs.start(f"Listing the textures of {summary['game']}", plan, stoppable=True).id}
+                label = (f"Listing the textures of {summary['game']}" if args.get("all_textures")
+                         else f"Working out which original files of {summary['game']} to keep")
+                return {"job": self.jobs.start(label, plan, stoppable=True).id}
             if not args.get("job"):
                 return summary
             return {"job": self.jobs.start("Listing the models to import", lambda job: summary).id}
@@ -1893,7 +1916,9 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
 
     def _package_configurable(self, configurable: list[CatalogEntry], roots: list[Path], root: Path,
                               store: "package.AssetStore", options: "package.WriteOptions", job: "Job",
-                              done: set[Path], again: bool, failed: list[str]) -> tuple[list, list, int]:
+                              done: set[Path], again: bool, failed: list[str],
+                              rel_of: Callable[[Path], str] | None = None,
+                              listed: dict | None = None) -> tuple[list, list, int]:
         """Import configurable models as packages: their base, every part and every paint written as a package
         (with the models of the file the configurations name), and the configurations kept in the packages'
         folder (``collected.darkstl-configs.json``, naming each file by its path in the game). A paint mixed
@@ -1906,8 +1931,13 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         from ..importers import IMPORTERS, importer_for
 
         by_key = {imp.key: imp for imp in IMPORTERS}
-        with self.lock:
-            entries = {e.path: e for e in self.library.entries}
+        if rel_of is None:
+            rel_of = lambda path: collect.relative_path(path, roots).as_posix()  # noqa: E731
+        if listed is not None:
+            entries = listed
+        else:
+            with self.lock:
+                entries = {e.path: e for e in self.library.entries}
         # per file, the models the configurations name: the name each is kept under in the file's package ->
         # the variant to load it as (a Borderlands 2 skin's says which game file holds it: ``...|<file>``,
         # which the package doesn't need)
@@ -1951,7 +1981,7 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         written = 0
         need = {Path(r.file): e for e in packed for r in self._config_refs(e.config) if Path(r.file) in wanted}
         for path, owner in need.items():
-            rel = collect.relative_path(path, roots).as_posix()
+            rel = rel_of(path)
             entry = entries.get(path)
             version = self._package_version(entry) if entry is not None else 1
             if set(wanted[path]) <= own[path] and (path in done or not again and
@@ -1971,7 +2001,9 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
                 store.save(every=10.0)
         if packed:
             game = packed[0].game
-            kept = [collect.moved_config(self._kept_variants(e.config), {}, roots, root) for e in packed]
+            in_game = {Path(r.file): rel_of(Path(r.file)) for e in packed for r in self._config_refs(e.config)
+                       if not package.is_package_index(Path(r.file))}
+            kept = [collect.moved_config(self._kept_variants(e.config), in_game, roots, root) for e in packed]
             collect.write_configurations(root, game, kept)
         return packed, raw, written
 
@@ -2039,96 +2071,20 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
                 finished(t[0], None)
 
     def _package_run(self, args: dict) -> dict:
-        from ..importers import IMPORTERS, importer_for
-
         game, plain, configurable, roots, root = self._package_choice(args)
-        by_key = {imp.key: imp for imp in IMPORTERS}
-        again = bool(args.get("again"))
         all_textures = bool(args.get("all_textures"))
-        options = package.WriteOptions(animations=bool(args.get("animations", True)))
+        keep_originals = bool(args.get("keep_originals"))
+        originals_args = self._originals_args(args)
+        with self.lock:  # the plan of the original files to keep, worked out for the dialog (it's cleared next)
+            kept_plan = self.collect_plans.get(self._plan_key(originals_args)) if keep_originals else None
 
         def run(job: Job):
-            with self.lock:
-                self.collect_plans.clear()
-            store = package.AssetStore(root)
-            size_before = collect.folder_size(root)[1] if root.is_dir() else 0
-            written, kept, failed = 0, 0, []
-            textures = None  # with all_textures: what keeping every texture of the game did
-            done: set[Path] = set()  # files written as packages now
-            n = len(plain)
-            todo = []
-            for e in plain:
-                job.check()
-                rel = collect.relative_path(e.path, roots).as_posix()
-                if not again and self._package_present(root, rel, e.path, self._package_version(e)):
-                    kept += 1
-                else:
-                    todo.append((e, rel, by_key.get(e.importer) or importer_for(e.path)))
-            seen = [kept]  # models looked at so far, for the progress shown
-
-            def write(e: CatalogEntry, rel: str, imp) -> None:
-                job.check()
-                job.report(seen[0] / max(n, 1), f"Collecting {e.label} ({seen[0] + 1:,} of {n:,})")
-                these = dataclasses.replace(
-                    options, progress=lambda m: job.report(seen[0] / max(n, 1), f"Collecting {e.label}: {m}"))
-                variants = imp.variants(e.path)[:self.MAX_PACKAGE_VARIANTS] or [None]
-                models = []
-                for v in variants:
-                    job.check()
-                    models.append(imp.load(e.path, v, tuple(self.config.texture_dirs)))
-                package.write_package(root, e, rel, models, store, these)
-
-            def finished(e: CatalogEntry, exc: BaseException | None) -> None:
-                nonlocal written
-                seen[0] += 1
-                if exc is None:
-                    written += 1
-                    done.add(e.path)
-                else:  # one model that won't open doesn't stop the rest
-                    log.debug("Import: %s failed", e.path, exc_info=exc)
-                    failed.append(f"{e.label}: {exc}")
-                store.save(every=10.0)
-
-            with self.thumbs.foreground(), contextlib.ExitStack() as bulk:
-                for imp in IMPORTERS:
-                    bulk.enter_context(imp.bulk())
-                try:
-                    try:
-                        self._import_each(todo, write, finished)
-                    except Stopped:  # what was written so far is kept and listed; importing again carries on
-                        if done:
-                            collect.write_manifest(root, game, sorted({e.stem for e in plain if e.path in done}),
-                                                   sorted({str(r) for r in roots}), packages=True)
-                            self._list_collected([(root, game)])
-                        raise
-                    collect.write_manifest(root, game, [e.stem for e in plain], sorted({str(r) for r in roots}),
-                                           packages=True)
-                    packed, raw = [], list(configurable)
-                    if configurable:
-                        packed, raw, more = self._package_configurable(configurable, roots, root, store, options, job,
-                                                                       done, again, failed)
-                        written += more
-                    if all_textures:
-                        try:
-                            textures = self._keep_textures(game, store, job)
-                        except Stopped:  # the models are imported, and the textures kept so far stay
-                            self._list_collected([(root, game)])
-                            raise
-                finally:
-                    store.save()
-            result = {"game": game, "folder": str(root), "models": n, "written": written, "present": kept,
-                      "failed": failed[:20], "failures": len(failed),
-                      "bytes": max(collect.folder_size(root)[1] - size_before, 0),
-                      "copied": written, "configurable": len(configurable), "configurable_packed": len(packed),
-                      "textures": textures}
-            scanned = [(root, game)]
-            if raw:  # a paint that couldn't be kept, or a file that didn't open: copied as game files
-                job.report(1.0, "Collecting the configurable models that couldn't be imported")
-                plan = self._make_collect_plan({**args, "ids": [e.id for e in raw], "packages": False}, None)
-                result["collected"] = collect.run(plan)
-                scanned.append((plan.folder, game))
-            job.report(1.0, f"Reading {root.name}")
-            result["count"] = self._list_collected(scanned)
+            result = self._write_packages(job, game, plain, configurable, roots, root, args)
+            if keep_originals and (plain or configurable):
+                plan = None
+                if kept_plan is not None and time.time() - kept_plan[0] < self.KEEP_PLAN_SECONDS:
+                    plan = kept_plan[1]
+                result["originals"] = self._keep_originals(job, game, plain, configurable, roots, originals_args, plan)
             return result
 
         count = len(plain) + len(configurable)
@@ -2136,6 +2092,314 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         if all_textures:
             label = f"{label} and its textures" if count else f"Keeping the textures of {game}"
         return {"job": self._scan_job(label, run).id}
+
+    def _write_packages(self, job: Job, game: str, plain: list[CatalogEntry], configurable: list[CatalogEntry],
+                        roots: list[Path], root: Path, args: dict, rel_of: Callable[[Path], str] | None = None,
+                        listed: dict | None = None, again: bool | None = None, copy_raw: bool = True) -> dict:
+        """Write ``plain`` and ``configurable`` (models of ``game``, in its folders ``roots``) as packages below
+        ``root``, and list them. ``rel_of(path)``: a model file's path in the game, which names its package (by
+        default its path below the folder it's in). ``listed``: the library's entries by file, when the models
+        aren't the library's (rebuilding from the original files kept). ``copy_raw``: configurable models that
+        can't be packages are collected as game files."""
+        from ..importers import IMPORTERS, importer_for
+
+        by_key = {imp.key: imp for imp in IMPORTERS}
+        again = bool(args.get("again")) if again is None else again
+        all_textures = bool(args.get("all_textures"))
+        options = package.WriteOptions(animations=bool(args.get("animations", True)))
+        if rel_of is None:
+            rel_of = lambda path: collect.relative_path(path, roots).as_posix()  # noqa: E731
+
+        with self.lock:
+            self.collect_plans.clear()
+        store = package.AssetStore(root)
+        size_before = collect.folder_size(root)[1] if root.is_dir() else 0
+        written, kept, failed = 0, 0, []
+        textures = None  # with all_textures: what keeping every texture of the game did
+        done: set[Path] = set()  # files written as packages now
+        n = len(plain)
+        todo = []
+        for e in plain:
+            job.check()
+            rel = rel_of(e.path)
+            if not again and self._package_present(root, rel, e.path, self._package_version(e)):
+                kept += 1
+            else:
+                todo.append((e, rel, by_key.get(e.importer) or importer_for(e.path)))
+        seen = [kept]  # models looked at so far, for the progress shown
+
+        def write(e: CatalogEntry, rel: str, imp) -> None:
+            job.check()
+            job.report(seen[0] / max(n, 1), f"Collecting {e.label} ({seen[0] + 1:,} of {n:,})")
+            these = dataclasses.replace(
+                options, progress=lambda m: job.report(seen[0] / max(n, 1), f"Collecting {e.label}: {m}"))
+            variants = imp.variants(e.path)[:self.MAX_PACKAGE_VARIANTS] or [None]
+            models = []
+            for v in variants:
+                job.check()
+                models.append(imp.load(e.path, v, tuple(self.config.texture_dirs)))
+            package.write_package(root, e, rel, models, store, these)
+
+        def finished(e: CatalogEntry, exc: BaseException | None) -> None:
+            nonlocal written
+            seen[0] += 1
+            if exc is None:
+                written += 1
+                done.add(e.path)
+            else:  # one model that won't open doesn't stop the rest
+                log.debug("Import: %s failed", e.path, exc_info=exc)
+                failed.append(f"{e.label}: {exc}")
+            store.save(every=10.0)
+
+        with self.thumbs.foreground(), contextlib.ExitStack() as bulk:
+            for imp in IMPORTERS:
+                bulk.enter_context(imp.bulk())
+            try:
+                try:
+                    self._import_each(todo, write, finished)
+                except Stopped:  # what was written so far is kept and listed; importing again carries on
+                    if done:
+                        collect.write_manifest(root, game, sorted({e.stem for e in plain if e.path in done}),
+                                               sorted({str(r) for r in roots}), packages=True)
+                        self._list_collected([(root, game)])
+                    raise
+                collect.write_manifest(root, game, [e.stem for e in plain], sorted({str(r) for r in roots}),
+                                       packages=True)
+                packed, raw = [], list(configurable)
+                if configurable:
+                    packed, raw, more = self._package_configurable(configurable, roots, root, store, options, job,
+                                                                   done, again, failed, rel_of, listed)
+                    written += more
+                if all_textures:
+                    try:
+                        textures = self._keep_textures(game, store, job)
+                    except Stopped:  # the models are imported, and the textures kept so far stay
+                        self._list_collected([(root, game)])
+                        raise
+            finally:
+                store.save()
+        result = {"game": game, "folder": str(root), "models": n, "written": written, "present": kept,
+                  "failed": failed[:20], "failures": len(failed),
+                  "bytes": max(collect.folder_size(root)[1] - size_before, 0),
+                  "copied": written, "configurable": len(configurable), "configurable_packed": len(packed),
+                  "textures": textures}
+        scanned = [(root, game)]
+        if raw and copy_raw:  # a paint that couldn't be kept, or a file that didn't open: copied as game files
+            job.report(1.0, "Collecting the configurable models that couldn't be imported")
+            plan = self._make_collect_plan({**args, "ids": [e.id for e in raw], "packages": False}, None)
+            result["collected"] = collect.run(plan)
+            scanned.append((plan.folder, game))
+        elif raw:
+            result["not_packed"] = [e.label for e in raw][:20]
+        job.report(1.0, f"Reading {root.name}")
+        result["count"] = self._list_collected(scanned)
+        return result
+
+    # ------------------------------------------------------------ the original files kept beside packages
+
+    @staticmethod
+    def _originals_args(args: dict) -> dict:
+        """The Collect arguments that plan copying the chosen models' original files beside their packages."""
+        return {**args, "packages": False, "originals": True, "textures": True, "lod_copies": bool(args.get("lod")),
+                "extras": True, "all_textures": None, "keep_originals": None, "again": None, "job": None}
+
+    def _keep_originals(self, job: Job, game: str, plain: list[CatalogEntry], configurable: list[CatalogEntry],
+                        roots: list[Path], args: dict, plan: collect.Plan | None) -> dict:
+        """Copy the original game files the models just written as packages are read from (everything opening
+        them reads, as Collect's Game files does) into the game's originals folder, not listed in the library,
+        so its packages can be written again (by a newer importer) once the game is uninstalled. Notes which
+        copy each package's game file is."""
+        job.report(0.0, "Working out which original game files to keep")
+        if plan is None:
+            plan = self._make_collect_plan(args, job)
+        job.report(0.0, "Keeping the original game files")
+        done = collect.run(plan, lambda f, m: job.report(f, f"Keeping the original game files: {m}"), manifest=False,
+                           check=job.check)
+        files = {}
+        for e in plain:
+            files[collect.relative_path(e.path, roots).as_posix()] = collect.collected_path(
+                e.path, plan.moved, plan.roots, plan.folder)
+        for e in configurable:
+            for r in self._config_refs(e.config):
+                p = Path(r.file)
+                if not package.is_package_index(p):
+                    files[collect.relative_path(p, roots).as_posix()] = collect.collected_path(
+                        p, plan.moved, plan.roots, plan.folder)
+        data = collect.write_originals(plan.folder, game, files, sorted({str(r) for r in plan.roots}))
+        with self.lock:
+            self.originals_info.pop(str(plan.folder), None)
+        return {"folder": str(plan.folder), "copied": done["copied"], "bytes": done["bytes"], "present": done["present"],
+                "total_bytes": data["bytes"]}
+
+    def _originals_summary(self, game: str) -> dict | None:
+        """What is kept of ``game``'s original files beside its packages: {folder, files, bytes, models,
+        updated}, or None. Kept per folder until its note changes (the page asks often)."""
+        folder = collect.originals_folder(self.config.library_folder, game)
+        note = folder / collect.ORIGINALS
+        try:
+            changed = note.stat().st_mtime
+        except OSError:
+            return None
+        with self.lock:
+            known = self.originals_info.get(str(folder))
+        if known is not None and known[0] == changed:
+            return known[1]
+        data = collect.read_originals(folder)
+        if data is None:
+            return None
+        out = {"folder": str(folder), "files": int(data.get("count") or 0), "bytes": int(data.get("bytes") or 0),
+               "models": len(data.get("files") or {}), "updated": data.get("updated")}
+        with self.lock:
+            self.originals_info[str(folder)] = (changed, out)
+        return out
+
+    def cmd_originals_info(self, args: dict) -> dict:
+        """What is kept of a game's original files beside its packages (``kept`` false when nothing is)."""
+        game = str(args.get("game") or "")
+        info = self._originals_summary(game)
+        return {"game": game, "kept": info is not None, **(info or {}),
+                "packages": str(collect.packages_folder(self.config.library_folder, game))}
+
+    def cmd_originals_delete(self, args: dict) -> dict:
+        """Delete the original files kept beside a game's packages (once its packages are trusted): the
+        packages stay, but can't be written again without the game."""
+        game = str(args.get("game") or "")
+        folder = collect.originals_folder(self.config.library_folder, game)
+        if collect.read_originals(folder) is None:
+            raise AppError(f"No original files of {game} are kept.")
+        files, size = collect.folder_size(folder)
+        import shutil
+
+        shutil.rmtree(folder, ignore_errors=True)
+        with self.lock:
+            self.originals_info.pop(str(folder), None)
+        if folder.exists():
+            raise AppError(f"Some of the files in {folder} couldn't be deleted (open in another program?).")
+        return {"game": game, "files": files, "bytes": size}
+
+    def _folder_bytes(self, folder: Path, note: str) -> int:
+        """The size of a folder of Dark STL's own (a game's packages or copies), kept until its note changes."""
+        try:
+            changed = (folder / note).stat().st_mtime
+        except OSError:
+            return 0
+        key = f"size:{folder}"
+        with self.lock:
+            known = self.originals_info.get(key)
+        if known is not None and known[0] == changed:
+            return known[1]
+        size = collect.folder_size(folder)[1]
+        with self.lock:
+            self.originals_info[key] = (changed, size)
+        return size
+
+    def cmd_games_status(self, args: dict) -> dict:
+        """Each game's conversion, for Settings: its own folders (installed or not), how many of their models
+        are written as packages, the packages' size, the game-file copies collected, and the original files kept
+        beside the packages."""
+        lib = self.config.library_folder
+        with self.lock:
+            roots = dict(self.library.roots)
+            names = list(self.library.games())
+            entries = list(self.library.entries)
+        try:  # a game whose original files are all that's left of it (its packages' folder removed)
+            for p in lib.iterdir():
+                data = collect.read_originals(p) if p.is_dir() else None
+                if data is not None and data["game"] not in names:
+                    names.append(data["game"])
+        except OSError:
+            pass
+        packaged: dict[str, set] = {}
+        for e in entries:
+            if e.importer == "package":
+                packaged.setdefault(e.game, set()).add(e.stem.lower())
+        out = []
+        for game in names:
+            store = collect.packages_folder(lib, game)
+            own = [r for r, g in roots.items() if g == game and not self._is_collection(r)]
+            copies = [r for r, g in roots.items() if g == game and self._is_collection(r) and not _is_under(r, store)]
+            in_game = [e for e in entries if e.game == game and e.importer != "package" and not e.is_lod
+                       and any(_is_under(e.path, r) for r in own)]
+            done = packaged.get(game, set())
+            packages = None
+            if (store / collect.MANIFEST).is_file():
+                packages = {"folder": str(store), "models": len(done), "bytes": self._folder_bytes(store, collect.MANIFEST)}
+            out.append({
+                "game": game,
+                "folders": [{"path": str(r), "present": r.is_dir()} for r in own],
+                "installed": any(r.is_dir() for r in own),
+                "models": len(in_game), "converted": sum(1 for e in in_game if e.stem.lower() in done),
+                "packages": packages,
+                "game_files": [{"path": str(r), "bytes": self._folder_bytes(r, collect.MANIFEST)} for r in copies],
+                "originals": self._originals_summary(game),
+            })
+        return {"games": out, "library_dir": str(lib)}
+
+    def _originals_entries(self, game: str, folder: Path, data: dict, root: Path
+                           ) -> tuple[list[CatalogEntry], list[CatalogEntry], Callable[[Path], str], dict]:
+        """The models of a game's originals folder to write as packages again: those whose packages it was
+        kept for (each named, listed and grouped as its package was), and the configurable models; how each
+        copy's path in the game is worked out; and the entries by file."""
+        lib = Library()
+        lib.add_root(folder, game)
+        kept = {str(k).lower(): str(v) for k, v in (data.get("files") or {}).items()}
+        in_game = {v.lower(): k for k, v in (data.get("files") or {}).items()}  # copy -> path in the game
+
+        def below(path: Path) -> str:
+            try:
+                return Path(path).relative_to(folder).as_posix()
+            except ValueError:
+                return collect.relative_path(Path(path), [folder]).as_posix()
+
+        def rel_of(path: Path) -> str:
+            own = below(path)
+            return in_game.get(own.lower(), own)
+
+        plain, configurable = [], []
+        for e in lib.all_entries():
+            if e.config is not None:
+                configurable.append(e)
+                continue
+            rel = rel_of(e.path)
+            if rel.lower() not in kept:
+                continue  # a file kept for what a model reads (another model's textures), not a model packaged
+            index = package.package_folder(root, rel) / package.INDEX
+            if index.is_file():  # named, listed and grouped as before
+                try:
+                    old = package.read_index(index)
+                except FormatError:
+                    old = {}
+                e = dataclasses.replace(e, category=old.get("category") or e.category, group=old.get("group", e.group),
+                                        stem=old.get("stem") or e.stem, label=old.get("label") or e.label,
+                                        is_lod=bool(old.get("is_lod", e.is_lod)))
+                if old.get("game_name"):
+                    e.__dict__["_game_name"] = old["game_name"]
+            plain.append(e)
+        return plain, configurable, rel_of, {e.path: e for e in lib.entries if e.config is None}
+
+    def cmd_originals_rebuild(self, args: dict) -> dict:
+        """Write a game's packages again from the original files kept beside them (after an update improved
+        its importer), without the game installed. Every package kept for is written again."""
+        game = str(args.get("game") or "")
+        folder = collect.originals_folder(self.config.library_folder, game)
+        data = collect.read_originals(folder)
+        if data is None:
+            raise AppError(f"No original files of {game} are kept: collect it as model packages with "
+                           "\"Keep the original game files too\" first.")
+        root = collect.packages_folder(self.config.library_folder, game)
+
+        def run(job: Job):
+            job.report(0.0, f"Reading the original files of {game}")
+            plain, configurable, rel_of, listed = self._originals_entries(game, folder, data, root)
+            if not plain and not configurable:
+                raise AppError(f"None of the models in {folder} could be listed.")
+            result = self._write_packages(job, game, plain, configurable, [folder], root,
+                                          {"animations": args.get("animations", True)}, rel_of, listed,
+                                          again=not args.get("only_missing"), copy_raw=False)
+            result["originals"] = str(folder)
+            return result
+
+        return {"job": self._scan_job(f"Writing {game}'s packages again from its original files", run).id}
 
     SORTS = ("kind", "file", "name", "game", "size", "vertices", "triangles", "parts", "textures", "animated",
              "collected", "collection")

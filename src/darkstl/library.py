@@ -437,13 +437,14 @@ class Library:
         return list(dict.fromkeys(self.roots.values()))
 
     def query(self, game: str | None = None, category: str | None = None, group: str | None = None,
-              text: str = "", include_lod: bool = False) -> list[CatalogEntry]:
+              text: str = "", include_lod: bool = False, copies: bool = True) -> list[CatalogEntry]:
         """The models of a game (every game when None; and category, group) whose name, name in the game, file
-        name, kind, group or tags contain every word of ``text``."""
+        name, kind, group or tags contain every word of ``text``. ``copies=False`` keeps a model's other copies
+        too (its game file beside its package: see :meth:`hides`)."""
         words = text.lower().split()
         out = []
         for e in self.all_entries():
-            if (game and e.game != game) or self.hides(e, include_lod) or (category and e.category != category):
+            if (game and e.game != game) or self.hides(e, include_lod, copies) or (category and e.category != category):
                 continue
             if group is not None and e.group != group:
                 continue

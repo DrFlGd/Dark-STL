@@ -1635,6 +1635,14 @@ The plan in the backlog entry below, built in stages:
       (UModel, FModel) importers beside OBJ, PSK materials' textures found through the tools' material
       files, and every loose picture in such a folder offered by the texture picker and kept by "Every
       texture of the game"
+- [x] The original game files kept beside the packages (0.63.0, Jerred's ask on 2026-12-02): Collect >
+      Model packages > *Keep the original game files too* also copies what each model reads, as *Game
+      files* would, into `<library>/<game> originals/` (not listed; `darkstl-originals.json` maps each
+      package's path in the game to its copy). The game's ⋯ menu writes every package again from them
+      (no game installed: same package folders, names and kinds kept) and deletes them, saying how much
+      that frees. Settings › Library › Conversion shows each game's state (not converted / converted with or
+      without its originals, models converted, sizes) and starts converting, rebuilding and deleting. Tested
+      for every game the offline-collect tests cover
 
 ### Phase 6: Grand Theft Auto
 
@@ -1745,8 +1753,19 @@ manipulating and cleaning them; print post-processing lives in Model Workshop.
 
 ### Backlog
 
-Nothing is on hold at the moment. The entry below is the model-package plan as Jerred approved it;
-it was built as Phase 5.
+The first entry is waiting to be built. The second is the model-package plan as Jerred approved it,
+built as Phase 5.
+
+- [ ] **A converted game as one zip, and importing such a zip** (raised by Jerred on 2026-12-02; not
+      built yet). *Export as a zip* (from the game's ⋯ menu and Settings › Library › Conversion) packs a
+      converted game into one file: its packages folder (packages, asset store, kept configurations,
+      saved variations), its library overlay (`<settings>/overlays/<game>.json`: renamed models, own
+      folders, combined models, texture choices), its collections and tags where they name its models,
+      and optionally its original files (`<game> originals/`, for rebuilding). *Import a converted game…*
+      unpacks such a zip into the app library (or a fresh install's) and lists the game as converted,
+      with no game folder needed. Open questions: what happens when the game is already in the library
+      (merge, replace, or a second copy), and whether to use zip64 or split archives for games over 4 GB.
+      Dark Souls' packages alone are 6.26 GB.
 
 - [x] **Model packages between the importers and the editor** (approved by Jerred on 2026-11-07
       and built in stages in 0.27.0 to 0.35.0, see Phase 5). Importers convert a game model

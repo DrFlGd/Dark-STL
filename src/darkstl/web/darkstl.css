@@ -585,3 +585,4 @@ a.card-tag:hover { border-color: var(--graphite); color: var(--ink); }
 /* the details pane opened over the page's results (or 3D view) where there's no room for it beside them */
 .inspector-side.over .inspector-pane { position: absolute; right: 100%; top: 0; bottom: 0; z-index: 20; background: var(--white);
   border-left: 1px solid var(--steel-2); box-shadow: -8px 0 24px rgba(0, 0, 0, .14); }
+.ok-text { color: var(--ok); }

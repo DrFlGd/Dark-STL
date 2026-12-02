@@ -12,7 +12,7 @@ import { CommandBar } from "./layout.js";
 import { routeHash } from "./context.js";
 import { Icon } from "./icons.js";
 import { GameBadge } from "./gameicons.js";
-import { rescanFolder, removeFolder, changeGame, unpackFolder, UNPACK_HINT } from "./games.js";
+import { rescanFolder, removeFolder, changeGame, unpackFolder, UNPACK_HINT, collectInto, rebuildFromOriginals, deleteOriginals } from "./games.js";
 import { forgetThumbs } from "./thumbs.js";
 
 const msg = (e) => String(e?.message || e);
@@ -36,6 +36,53 @@ function GameFolders() {
         <button type="button" class="ghost danger-text folder-remove" onClick=${() => removeFolder(f.path, g.name)}>Remove…</button></span></li>`))}</ul>`
       : html`<p id="no-folders">${ov?.scanning ? "Reading…" : "None yet."}</p>`}
     <div><button type="button" class="primary compact" id="settings-add-folder" onClick=${() => ui.set({ dialog: { type: "add-folder" } })}>${Icon.plus(14)} Add game folder…</button></div>
+  </section>`;
+}
+
+/** Where each game stands: read from its own files, converted to model packages (how many of its models), and
+ *  whether its original files are kept beside them to convert again. Converting, writing the packages again and
+ *  deleting the original files start from here. */
+function Conversion() {
+  const rev = useStore(ui, (s) => s.overview);
+  const [st, setSt] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => { api("games_status").then((r) => { setSt(r); setError(null); }, (e) => setError(msg(e))); }, [rev]);
+  const games = st?.games || [];
+  const status = (g) => {
+    const o = g.originals;
+    const p = g.packages;
+    if (!p) return [g.installed ? "Not converted: its models are read from the game's own files." : "Not converted, and the game's folder isn't there.", "muted"];
+    const part = g.models && g.converted < g.models ? ` ${plural(g.converted, "model")} of ${g.models.toLocaleString()} converted.` : "";
+    if (o) return [`Converted, with the original files kept (${bytesText(o.bytes)}): the game can be uninstalled, and its packages written again from them.${part}`, "ok-text"];
+    if (g.installed) return [`Converted. The original files aren't kept, so the game is needed to convert again.${part}`, "muted"];
+    return ["Converted. The game and its original files are gone, so its packages stay as they are.", "muted"];
+  };
+  return html`<section class="ls-section" id="settings-conversion">
+    <h2>Conversion</h2>
+    <p class="muted">Converting a game writes each of its models as a model package, which is what the library shows from then on. Keep the original
+      game files too while its import is still being tuned: then the game can be uninstalled, and the packages written again from them when a newer
+      Dark STL imports it better. Once you trust a game's packages, delete its original files.</p>
+    ${error ? html`<p class="warn-text">${error}</p>` : null}
+    ${!st && !error ? html`<p class="muted">Reading…</p>` : null}
+    ${st && !games.length ? html`<p class="muted">No games yet.</p>` : null}
+    ${games.length ? html`<ul class="ls-list folder-list" id="conversion-list">${games.map((g) => {
+      const [text, cls] = status(g);
+      const o = g.originals;
+      const p = g.packages;
+      const sizes = [p ? `packages ${bytesText(p.bytes)}` : null, o ? `original files ${bytesText(o.bytes)}` : null,
+        ...g.game_files.map((f) => `game-file copies ${bytesText(f.bytes)}`)].filter(Boolean);
+      return html`<li key=${g.game} data-game=${g.game}>
+        <span class="folder-what"><span class="folder-game"><${GameBadge} name=${g.game} /> ${g.game}</span>
+          <small class=${cls} data-status>${text}</small>
+          <small class="muted">${g.installed ? "Installed" : g.folders.length ? "Game folder not there (uninstalled?)" : "No game folder in the library"}${sizes.length ? ` · ${sizes.join(" · ")}` : ""}</small></span>
+        <span class="folder-actions">
+          ${g.installed && (!p || g.converted < g.models || !o) ? html`<button type="button" class=${p ? "ghost conv-convert" : "primary compact conv-convert"}
+            title="Collect › Model packages, with the original files kept" onClick=${() => collectInto({ game: g.game, keepOriginals: true })}>${!p ? "Convert…" : !o ? "Keep original files…" : "Convert the rest…"}</button>` : null}
+          ${o ? html`<button type="button" class="ghost conv-rebuild" title="Write every package again from the original files (after an update improved the import)" onClick=${() => rebuildFromOriginals(g.game)}>Write packages again</button>
+            <button type="button" class="ghost danger-text conv-delete" onClick=${() => deleteOriginals(g.game, o)}>Delete original files…</button>` : null}
+          ${p ? html`<button type="button" class="ghost" title="Show the packages in their folder" aria-label="Show the packages in their folder" onClick=${() => showInFolder(p.folder)}>${Icon.folder(14)}</button>` : null}
+        </span></li>`;
+    })}</ul>` : null}
   </section>`;
 }
 
@@ -254,7 +301,7 @@ function GameArchives() {
 /** Settings' pages: [route, id, label, what's on it]. */
 const PAGES = [
   ["settings", "general", "General", "Exports, previews, appearance, Model Workshop"],
-  ["settings:library", "library", "Library", "Game folders, the app library, texture folders"],
+  ["settings:library", "library", "Library", "Conversion, game folders, the app library, texture folders"],
   ["settings:tools", "tools", "Game tools", "Oodle, Unreal games, game archives"],
 ];
 
@@ -265,7 +312,7 @@ export function Settings({ route = "settings" }) {
   return html`<${CommandBar} id="settings-head" title=${html`<h1 class="crumbs"><span class="crumbs-name">Settings</span></h1>`} count=${page[2]} /><div class="pages"><div class="library-settings">
     <nav class="settings-nav seg" id="settings-nav" aria-label="Settings">${PAGES.map(([r, id, label, what]) => html`<a key=${id} href=${routeHash(r)} data-page=${id}
       class=${`settings-tab${id === part ? " on" : ""}`} aria-current=${id === part ? "page" : null} title=${what}>${label}<small class="muted">${what}</small></a>`)}</nav>
-    ${part === "library" ? html`<${GameFolders} />` : null}
+    ${part === "library" ? html`<${Conversion} /><${GameFolders} />` : null}
     <${Engine} key=${part} part=${part} />
     ${part === "general" ? html`<section class="ls-section" id="settings-look">
       <h2>Appearance</h2>
