@@ -1656,8 +1656,19 @@ manipulating and cleaning them; print post-processing lives in Model Painter.
 
 ### Backlog
 
-Nothing is on hold at the moment. The entry below is the model-package plan as Jerred approved it;
-it was built as Phase 5.
+The first entry is waiting to be built. The second is the model-package plan as Jerred approved it,
+built as Phase 5.
+
+- [ ] **A converted game as one zip, and importing such a zip** (raised by Jerred on 2026-12-02; not
+      built yet). *Export as a zip* (from the game's ⋯ menu and Settings › Library › Conversion) packs a
+      converted game into one file: its packages folder (packages, asset store, kept configurations,
+      saved variations), its library overlay (`<settings>/overlays/<game>.json`: renamed models, own
+      folders, combined models, texture choices), its collections and tags where they name its models,
+      and optionally its original files (`<game> originals/`, for rebuilding). *Import a converted game…*
+      unpacks such a zip into the app library (or a fresh install's) and lists the game as converted,
+      with no game folder needed. Open questions: what happens when the game is already in the library
+      (merge, replace, or a second copy), and whether to use zip64 or split archives for games over 4 GB.
+      Dark Souls' packages alone are 6.26 GB.
 
 - [x] **Model packages between the importers and the editor** (approved by Jerred on 2026-11-07
       and built in stages in 0.27.0 to 0.35.0, see Phase 5). Importers convert a game model
