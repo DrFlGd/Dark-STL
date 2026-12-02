@@ -39,7 +39,7 @@ from .. import posing
 from .. import retired
 from .. import variations
 from ..errors import FormatError
-from ..export import FORMATS, PAINTED_3MF_MOVED, ExportOptions, export_mesh
+from ..export import FORMATS, PAINTED_3MF_MOVED, ExportOptions, GlbAnimation, export_mesh
 from ..geometry.mesh import TriMesh
 from ..library import OTHER_MODELS, Library, Snapshot, detect_game, folder_relation, known_games
 from ..library_collections import Collections
@@ -3833,11 +3833,17 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         return variations.thumb_of(folder, str(args.get("id") or ""))
 
     PRESETS = {"painter": "For Model Painter"}  # one-click exports: what each writes is set in cmd_export
+    # what a GLB keeps of a model's animations at most, in bones times frames (about 40 MB of keys before the
+    # tracks that hold still are cut down to one key): the animation posed first, then the rest in the game's order
+    ANIMATION_BONE_FRAMES = 1_000_000
 
     def cmd_export(self, args: dict) -> dict:
         """Export the model shown (``which``: original or enhanced) in a ``format`` and ``units``, or as a
         ``preset``: "painter" writes a GLB with the textures and materials (Y up, in metres as glTF is), named
-        ``<name>_for_painter.glb``, for Model Painter, which makes it watertight, cuts it and paints it."""
+        ``<name>_for_painter.glb``, for Model Painter, which makes it watertight, cuts it and paints it. Its
+        skeleton comes with it, and the model's animations (``animations``: false leaves them out; a plain GLB
+        takes them when it's true), so Model Painter can pose it: only the original model, whose mesh is weighted
+        to its bones, can take them."""
         session = self._session(args)
         which = str(args.get("which") or "enhanced")
         preset = str(args.get("preset") or "")
@@ -3866,17 +3872,27 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         if preset == "painter":
             base += "_for_painter"
         model = session.model
+        with_animations = ext == ".glb" and bool(args.get("animations", preset == "painter"))
 
         def run(job: Job):
             opts = ExportOptions(scale=scale, material_names=[m.name for m in model.materials], progress=job.report)
             if args.get("textures", True) and ext in (".obj", ".glb"):
                 opts.textures = _albedo(model, mesh)
             out_mesh = mesh
+            out = {}
             if ext == ".glb":  # the skeleton too, standing in the pose the mesh is in
-                out_mesh, opts.skeleton, opts.skin = self._export_skeleton(session, which, args, mesh)
-            job.report(0.2, "Writing")
+                out_mesh, opts.skeleton, opts.skin, affine = self._export_skeleton(session, which, args, mesh)
+                if with_animations and opts.skin is not None:
+                    opts.animations, left_out = self._export_animations(session, args, affine, job)
+                    out = {"animations": len(opts.animations), "animations_left_out": left_out}
+                elif with_animations and model.animations is not None:
+                    out = {"animations": 0, "animations_note": "The enhanced model's vertices are new, so they aren't "
+                           "weighted to its bones: export the original to pose it with the game's animations."
+                           if which == "enhanced" else "Its mesh isn't weighted to its bones, so it can't take the "
+                           "animations."}
+            job.report(0.8, "Writing")
             path = export_mesh(out_mesh, _free_name(folder / f"{base}{ext}"), opts)
-            return {"path": str(path), "bytes": path.stat().st_size}
+            return {"path": str(path), "bytes": path.stat().st_size, **out}
 
         return {"job": self.jobs.start(f"Exporting {base}{ext}", run, stoppable=True).id}
 
@@ -3888,22 +3904,23 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         return world if affine is None else affine @ world
 
     def _export_skeleton(self, session: Session, which: str, args: dict, mesh: TriMesh):
-        """(mesh, skeleton, skin) for a GLB: the model's bones in the pose the mesh shows, and for the original
-        model its weights, so the glTF's skeleton stands in that pose with the mesh bound to it. An enhanced
-        model's vertices are new, so it gets the skeleton without weights."""
+        """(mesh, skeleton, skin, affine) for a GLB: the model's bones in the pose the mesh shows, and for the
+        original model its weights, so the glTF's skeleton stands in that pose with the mesh bound to it, and the
+        Clean tab's transform that moved them (or None). An enhanced model's vertices are new, so it gets the
+        skeleton without weights."""
         model = session.model
         rig = model.rig
         if rig is None or which not in ("original", "enhanced"):
-            return mesh, None, None
+            return mesh, None, None, None
         if which == "enhanced":
             made = getattr(session.result, "made_with", None) or {}
             if any(isinstance(op, dict) and op.get("op") == "transform" for op in made.get("clean") or []):
-                return mesh, None, None
+                return mesh, None, None, None
             try:
                 world = posing.bone_world(rig, parse_pose(made.get("pose")), parse_bones(made.get("bones")))
             except (FormatError, AppError):
-                return mesh, None, None
-            return mesh, (list(rig.names), rig.parents, world), None
+                return mesh, None, None, None
+            return mesh, (list(rig.names), rig.parents, world), None, None
         options = mesh_options(_parse_lists(args))
         affine = session.cleaned(options).affine if options.clean else None
         if "pose" not in mesh.metadata and mesh.metadata.get("skin") is None and not model.adjusts_bones:
@@ -3911,7 +3928,7 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
                 posed = posing.pose_adjusted(model, dataclasses.replace(options, flags={
                     **{o.key: o.default for o in model.options}, **options.flags}))
             except FormatError:
-                return mesh, None, None
+                return mesh, None, None, None
             mesh = cleanup.apply(posed, options.clean).mesh if options.clean else posed
         world = mesh.metadata.get("pose")
         if world is None:
@@ -3920,7 +3937,63 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
         if affine is not None:  # moved, turned or sized on the Clean tab: the bones with it
             world = affine @ world
         skin = mesh.metadata.get("skin")
-        return mesh, (list(rig.names), rig.parents, world), skin
+        return mesh, (list(rig.names), rig.parents, world), skin, affine
+
+    def _export_animations(self, session: Session, args: dict, affine: np.ndarray | None,
+                           job: Job) -> tuple[list[GlbAnimation], int]:
+        """The model's animations for a GLB, every bone's local matrix at each frame (bones an animation doesn't
+        move keep their bind pose, as the Pose tab poses them), the roots moved by the Clean tab's ``affine`` as the
+        skeleton is; and how many were left out: over :attr:`ANIMATION_BONE_FRAMES`, or unreadable. The animation
+        the model is posed in comes first."""
+        model = session.model
+        rig, anims = model.rig, model.animations
+        if rig is None or anims is None:
+            return [], 0
+        try:
+            infos = [i for i in anims.list() if int(getattr(i, "frames", 0) or 0) > 0]
+        except Exception:  # noqa: BLE001 - a broken animation archive leaves the GLB without them
+            return [], 0
+        pose = parse_pose(args.get("pose"))
+        if pose is not None:
+            infos.sort(key=lambda i: i.name != pose[0])
+        bones = len(rig.names)
+        index = {n: i for i, n in enumerate(rig.names)}
+        roots = np.array([int(p) < 0 or int(p) >= bones or int(p) == i for i, p in enumerate(rig.parents)], bool)
+        bind = np.asarray(rig.bind_local, np.float64).reshape(-1, 4, 4)
+        out, left_out, budget = [], 0, self.ANIMATION_BONE_FRAMES
+        for n, info in enumerate(infos):
+            job.report(0.2 + 0.6 * n / len(infos), f"Animation {n + 1:,} of {len(infos):,} ({info.name})")
+            frames = int(info.frames)
+            if frames * bones > budget:
+                left_out += 1
+                continue
+            try:
+                if rig.pose_all is not None:
+                    names, local = rig.pose_all(info.name)
+                else:
+                    sampled = [rig.pose_locals(info.name, f) for f in range(frames)]
+                    names, local = sampled[0][0], np.stack([f[1] for f in sampled])
+            except Exception:  # noqa: BLE001 - an animation that can't be read is left out
+                left_out += 1
+                continue
+            local = np.asarray(local, np.float64).reshape(len(local), -1, 4, 4)
+            full = np.repeat(bind[None], len(local), axis=0)
+            for j, name in enumerate(names):
+                i = index.get(name)
+                if i is not None and j < local.shape[1]:
+                    full[:, i] = local[:, j]
+            if affine is not None:  # moved, turned or sized on the Clean tab: the skeleton's roots with it
+                full[:, roots] = affine @ full[:, roots]
+            fps = float(getattr(info, "fps", 0) or 0)
+            duration = float(getattr(info, "duration", 0) or 0)
+            if fps <= 0:
+                fps = (len(full) - 1) / duration if duration > 0 and len(full) > 1 else 30.0
+            budget -= len(full) * bones
+            extras = {"fps": round(fps, 3)}
+            if getattr(info, "source", ""):
+                extras["source"] = str(info.source)
+            out.append(GlbAnimation(str(info.name), np.arange(len(full)) / fps, full, extras))
+        return out, left_out
 
     def _forget_models(self) -> None:
         with self.lock:

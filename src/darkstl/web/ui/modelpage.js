@@ -31,7 +31,7 @@ const ENHANCE = { target_vertices: 1_000_000, method: "subdivide", smooth: true,
   upsample: "off", upsample_factor: 0, ai_model: "", deblock_model: "", edge_hints: false, albedo_detail_mm: 0, detail_normals: false, detail_strength: 1,
   thin_parts: true, thin_room: 0.8 };
 const IMAGE_PATTERN = "Images (*.png;*.tga;*.tif;*.tiff;*.dds;*.jpg;*.jpeg;*.webp;*.bmp)";
-const EXPORT = { format: ".stl", units: "mm", textures: true, folder: "" };
+const EXPORT = { format: ".stl", units: "mm", textures: true, folder: "", painterAnimations: true };
 const VIEW = { shading: "textured", edges: false, print_height_mm: 0, min_wall_mm: 0.8 };
 /** A material's texture roles, as the Materials list names them. */
 const ROLES = [["albedo", "Colour"], ["normal", "Normals"], ["height", "Height"]];
@@ -1559,7 +1559,7 @@ function ExportTab({ m, args, result, which, pose, posed, call, stats, printScal
     const named = name.trim() || (preset ? `${base}${poseSuffix(pose, posed)}` : auto);
     try {
       const { job } = await call("export", { sid: m.sid, which, ...args.json, folder: folder || null, name: named,
-        ...(preset ? { preset } : { format, units: o.units, textures: o.textures }) });
+        ...(preset ? { preset, animations: !!o.painterAnimations } : { format, units: o.units, textures: o.textures }) });
       const r = await followJob(job, `Exporting ${named}${preset ? "_for_painter.glb" : format}`);
       setDone({ ...r, preset: preset || null });
     } catch (e) { if (e.stopped) toast("Stopped exporting"); else setError({ text: msg(e), at: preset ? "painter" : "file" }); }
@@ -1578,8 +1578,11 @@ function ExportTab({ m, args, result, which, pose, posed, call, stats, printScal
   const errorNote = (at) => (error?.at === at ? html`<p class="warn-note" role="alert" id="export-error">${error.text}</p>` : null);
   const fileName = done ? done.path.split(/[\\/]/).pop() : "";
   // what comes next: Model Painter (the main step after its own GLB), and the file in its folder
-  const doneBox = done ? html`<div class="export-done" id="export-done" role="status" data-preset=${done.preset}><p><b>Saved</b> ${fileName} <span class="muted">· ${bytesText(done.bytes)}</span></p>
+  const animText = done?.animations ? ` · ${done.animations} animation${done.animations === 1 ? "" : "s"}` : "";
+  const doneBox = done ? html`<div class="export-done" id="export-done" role="status" data-preset=${done.preset}><p><b>Saved</b> ${fileName} <span class="muted">· ${bytesText(done.bytes)}${animText}</span></p>
       <p class="note-path muted" title=${done.path}>${shortPath(done.path)}</p>
+      ${done.animations_left_out ? html`<p class="muted small" id="export-anims-left">${done.animations_left_out} more animation${done.animations_left_out === 1 ? " was" : "s were"} left out to keep the file a workable size${done.animations ? "; the one it's posed in comes first" : ""}.</p>` : null}
+      ${done.animations_note ? html`<p class="info-note small" id="export-anims-note">${done.animations_note}</p>` : null}
       <${NextStep} id="export-next" steps=${[
         ...(where.painter ? [{ id: "painter-open", label: opening ? "Opening…" : "Open in Model Painter", icon: "external", ghost: !done.preset, disabled: opening,
           title: `Open ${fileName} in Model Painter (${where.painter}) to make it watertight, cut it into pieces or paint it for printing`, run: openInPainter }] : []),
@@ -1592,6 +1595,9 @@ function ExportTab({ m, args, result, which, pose, posed, call, stats, printScal
     <section class="insp-section" id="export-painter"><h3>For Model Painter</h3>
       <p id="painter-why">To make it watertight, cut it into pieces or paint it for a colour printer, export it for Model Painter.</p>
       <p class="muted">A GLB with the textures and materials, Y up, named <b>${name.trim() || `${base}${poseSuffix(pose, posed)}`}_for_painter.glb</b>.</p>
+      ${m.animated ? html`<label class="check-row" title="The game's animations in the GLB, played on its skeleton, so Model Painter can pose the model with them (the original model only: its mesh is weighted to the bones)">
+        <input type="checkbox" id="export-painter-anims" checked=${!!o.painterAnimations} onChange=${(e) => set({ painterAnimations: e.target.checked })} />
+        <span>Include the animations, to pose it in Model Painter</span></label>` : null}
       <div class="insp-actions"><button type="button" class="primary" id="export-painter-run" disabled=${!!busy}
         title="Export the model shown as a GLB for Model Painter" onClick=${() => go("painter")}>${Icon.download(15)} ${busy === "painter" ? "Exporting…" : "Export for Model Painter"}</button></div>
       ${!where.painter && !done?.preset ? painterHint : null}

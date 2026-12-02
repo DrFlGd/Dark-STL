@@ -1643,3 +1643,38 @@ def test_first_run_offers_a_tile_for_each_game(page, app):
     page.click('#first-games [data-game="Cyberpunk 2077"]')
     page.wait_for_selector("#add-folder-dialog")
     assert page.input_value("#folder-game") == "Cyberpunk 2077"
+
+
+def test_the_painter_export_takes_the_animations(page, app, game, tmp_path):  # noqa: F811
+    """An animated model's For Model Painter export offers its animations (on unless turned off), and says how
+    many went into the GLB."""
+    from test_app import wait
+
+    wait(app.service, app.service.call("folder_add", {"path": str(game)})["job"])
+    items = {i["stem"]: i for i in app.service.call("models_query", {"game": "Dark Souls III", "limit": 100})["items"]}
+    page.goto(app.url + f"#/model/{items['c2000']['id']}")
+    page.reload()  # the game was added behind the page's back
+    page.wait_for_selector("#stage-canvas:not([data-loading])", timeout=30000)
+    page.click("#rail-export")
+    page.wait_for_selector("#export-painter-anims")
+    assert page.is_checked("#export-painter-anims")
+    out = tmp_path / "exports"
+    page.fill("#export-folder", str(out))
+    page.press("#export-folder", "Tab")
+    page.click("#export-painter-run")
+    page.wait_for_selector('#export-done[data-preset="painter"]', timeout=60000)
+    assert "2 animations" in page.inner_text("#export-done")
+    # turned off, the GLB keeps to the skeleton
+    page.uncheck("#export-painter-anims")
+    page.click("#export-painter-run")
+    page.wait_for_function("(() => { const d = document.querySelector('#export-done');"
+                           " return d && !d.textContent.includes('animation'); })()", timeout=60000)
+    glbs = sorted(out.glob("*_for_painter*.glb"), key=lambda f: f.stat().st_mtime)
+    assert len(glbs) == 2 and b'"animations"' not in glbs[-1].read_bytes()[:20000] and b'"animations"' in glbs[0].read_bytes()[:20000]
+    # a model without animations doesn't offer them
+    page.goto(app.url + f"#/model/{items['c2001']['id']}")
+    page.wait_for_selector("#stage-canvas:not([data-loading])", timeout=30000)
+    if page.get_attribute("#rail-export", "aria-pressed") != "true":
+        page.click("#rail-export")
+    page.wait_for_selector("#export-painter-run")
+    assert page.locator("#export-painter-anims").count() == 0
