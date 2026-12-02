@@ -1279,7 +1279,7 @@ section says how Dark STL writes it. A change to either side goes through that s
   `JOINTS_0` and `WEIGHTS_0` hold the four heaviest weights, normalised; a vertex with no weight
   goes to the first root. Only the **original** model has weights. An enhanced model's vertices are new, so it gets the skeleton
   without a skin. The Clean tab's transform moves the root bones the same way it moves the mesh.
-- **Animations** (Phase 12, Dark-STL#98, the release after 0.61): the model's game animations as
+- **Animations** (Phase 12, 0.62.0): the model's game animations as
   glTF animations of the joint nodes. Each bone gets translation, rotation (quaternion x, y, z, w)
   and scale, `LINEAR`, with times in seconds. three.js's `GLTFLoader` turns each one into an `AnimationClip`.
   - Each frame poses the bones the same way the Pose tab does (`posing.local_pose`): bones the
@@ -1464,6 +1464,7 @@ Each release's notes are in [releases/](releases/).
 | 0.59 | Errors that say what to do and offer the fix, Activity, the log and problem reports, folders of several games or the wrong game, a page for a model that won't open, single model files opened on their own (Phase 11) |
 | 0.60 | One model opened from a game without adding it (packed FromSoftware games unpack only that model), Export STL from the library and queue with export presets, each folder's checks and folder report, the Game setup card, time left on jobs (Phase 11) |
 | 0.61 | Check this game, model page keys, the engine started again after a crash, the daily update check, the library at 1280 px (Phase 11) |
+| 0.62 | Export for Model Workshop (Model Painter renamed) in its interchange format: every texture and every animation, so it can pose models and raise their textures (Phase 12) |
 
 ### Where things stand (2026-12-02)
 
@@ -1671,7 +1672,7 @@ Workshop takes over cleaning a model and posing rigged models, the way it took F
 side is built in DrFlGd/Model-Painter (branch `feat/clean-pose`).
 
 - [x] Export for Model Workshop carries the model's animations, so Model Workshop can pose with the
-      game's own animations (Dark-STL#98; the contract is in The GLB Model Workshop reads, above)
+      game's own animations (0.62.0; the contract is in The GLB Model Workshop reads, above)
 - [x] Model Painter renamed Model Workshop (its 0.9.0): Dark STL's Export tab, Settings and messages say
       so, and the finder looks for both programs (`app/painter.py`; internal keys such as the `painter`
       preset and the `model_painter` setting are kept)
