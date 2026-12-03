@@ -208,7 +208,18 @@ def test_normal_maps_and_team_colour():
     plain[..., :3] = (128, 128, 255)
     plain[..., 3] = 255
     assert tuple(materials.unswizzled_normal(plain)[0, 0]) == (128, 128, 255, 255)
-    tc = materials.team_coloured(S.diffuse(), (255, 0, 0))
+    # many of the game's maps keep a mask in red and leave blue black: X is still in alpha
+    masked = S.dxt5nm_flat(mask=True)
+    masked[0, :, 3] = 200  # X leans one way along the top row
+    out = materials.unswizzled_normal(masked)
+    assert (out[1:, :, :3] == (128, 128, 255)).all(), "flat where alpha and green are at the middle"
+    assert out[0, 0, 0] == 200 and out[0, 0, 2] > 200 and (out[..., 3] == 255).all()
+    # an ordinary map whose alpha holds something else is left as it is
+    gloss = plain.copy()
+    gloss[..., 0] = (100, 160)
+    gloss[..., 3] = (0, 128)
+    assert (materials.unswizzled_normal(gloss)[..., :3] == gloss[..., :3]).all()
+    tc =materials.team_coloured(S.diffuse(), (255, 0, 0))
     assert tuple(tc[3, 0]) == (200, 200, 200, 255), "the picture where the mask is full"
     assert tc[0, 0, 0] > 150 and tc[0, 0, 1] == 0 and tc[0, 0, 3] == 255, "team colour where it's empty"
 
@@ -265,7 +276,7 @@ def test_model_textures_and_materials(install):
     assert body.specular == "Assets/Textures/Marine_Specular.tga"
     albedo = m.textures[body.albedo].decode()
     assert albedo.shape == (4, 4, 4) and albedo[3, 0, 3] == 255 and tuple(albedo[3, 0, :3]) == (200, 200, 200)
-    assert tuple(m.textures[body.normal].decode()[0, 0, :3]) == (128, 128, 255)
+    assert (m.textures[body.normal].decode()[..., :3] == (128, 128, 255)).all(), "X from alpha, though red holds a mask"
     assert m.textures[body.specular].decode()[0, 0, 0] == 90  # a TGA
     # the void model's visor: void's own texture over core's
     assert tuple(m.textures[visor.albedo].decode()[0, 0, :3]) == (255, 0, 0)

@@ -955,8 +955,11 @@ whose tracks key the model's bones are added to its list (`Walk (Marine_Walk)` w
 the material's details. A composite material takes its first section's. Textures are `.dds` (BC1,
 BC3, BC5, uncompressed) or `.tga`. An opaque material's albedo keeps the team-colour mask in its
 alpha: the profile's neutral team colour is mixed in there, shaded by the picture, so those parts
-aren't black or white. Normal maps kept DXT5nm style (X in alpha, Y in green, red flat) are turned
-into ordinary ones; their green direction is left to the app's detection until it is checked on a
+aren't black or white. Normal maps kept DXT5nm style (X in alpha, Y in green) are turned into
+ordinary ones. Such a map is told by an alpha that isn't all opaque and a red that is flat or a blue
+that can't be Z (mostly below mid-grey): many of the game's maps keep a mask in red and leave blue
+black, the Command Center's among them, and before 0.63.1 those were read as ordinary maps, which
+gave relief metres high. Their green direction is left to the app's detection until it is checked on a
 flat sample (`textures.normal_green` in the profile sets it). These two are kept in packages as
 pictures (PNG) under their own names (`<path> (team colour)`, `<path> (normal)`); every other
 texture as the game's DDS.
@@ -1136,7 +1139,11 @@ used, so the side stays straight instead of swelling into a bulge. This is on by
   (a blade's edge, the last millimetre of a point) the cap alone still leaves folds, so the
   move directions of vertices using much of their room are blended with their neighbours',
   and triangles still crossing are found (`geometry/intersect.py`) and the heights around them
-  damped, a few rounds. The Enhanced panel and the warnings say how many vertices were lowered
+  damped, a few rounds. Relief far bigger than the triangles (a normal map read wrongly, a strength
+  turned right up) stretches them into spikes that reach most of the mesh, so the pairs the search
+  would list are counted from a sample first; past 25 million each triangle is tested against its
+  nearest (16, fewer on the biggest meshes) instead (0.63.1: listing them all ran out of memory on a
+  million-vertex model). The Enhanced panel and the warnings say how many vertices were lowered
   and by how much. The test bench's thin scenes (a 4 mm blade, three 60 mm claws, a cape 3 mm
   behind a body; normal maps of 3-texel relief) count the triangle pairs that pass through
   each other, at 70k vertices:

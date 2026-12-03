@@ -122,11 +122,20 @@ def team_coloured(img: np.ndarray, colour: tuple[int, int, int]) -> np.ndarray:
     return (np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8)
 
 
+def _x_in_alpha(f: np.ndarray) -> bool:
+    """Whether a normal map (floats 0..1) keeps X in alpha: the alpha isn't all opaque, and red holds nothing
+    (flat) or blue can't be the normal's Z. Many of the game's maps keep a mask in red, so red alone doesn't
+    tell; but an ordinary tangent-space map's blue is Z, which never points into the surface, so it stays
+    above mid-grey, and these maps leave blue black."""
+    if f.shape[2] < 4 or float(f[..., 3].min()) >= 0.98:
+        return False
+    return float(f[..., 0].std()) < 0.05 or float(np.median(f[..., 2])) < 0.4
+
+
 def unswizzled_normal(img: np.ndarray) -> np.ndarray:
     """A DXT5nm-style normal map (X in alpha, Y in green) as an ordinary one; others as they are."""
     f = _to_float(img)
-    # X kept in alpha: the alpha isn't all opaque, and red holds nothing (flat)
-    if f.shape[2] >= 4 and float(f[..., 3].min()) < 0.98 and float(f[..., 0].std()) < 0.05:
+    if _x_in_alpha(f):
         x = f[..., 3] * 2 - 1
         y = f[..., 1] * 2 - 1
         z = np.sqrt(np.clip(1 - x * x - y * y, 0, 1))

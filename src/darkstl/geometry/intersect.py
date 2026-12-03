@@ -1,8 +1,14 @@
 """Where a mesh passes through itself: pairs of triangles that cross.
 
 Used by the test bench to count how often displacement pushes a thin part through itself (and to
-show that keeping thin parts stops it). Triangles that share a vertex are not tested against each
-other: they touch by construction.
+show that keeping thin parts stops it), and by keeping thin parts to find what its cap left crossing.
+Triangles that share a vertex are not tested against each other: they touch by construction.
+
+Each triangle is tested against those whose centres are close enough for the two to touch. When the
+relief is much larger than the triangles (a strong normal map on a fine mesh, or one read wrongly),
+displaced triangles are long spikes, and "close enough" takes in most of the mesh: millions of
+triangles, each against millions. So the pairs a check would test are counted from a sample first,
+and past :data:`MAX_PAIRS` each triangle is tested against its nearest ones only.
 """
 
 from __future__ import annotations
@@ -33,13 +39,51 @@ def _segments_cross(p0: np.ndarray, p1: np.ndarray, a: np.ndarray, b: np.ndarray
     return ok & (u > eps) & (v > eps) & (u + v < 1 - eps) & (t > eps) & (t < 1 - eps)
 
 
-def _near_pairs(centre: np.ndarray, radius: np.ndarray) -> np.ndarray:
+MAX_PAIRS = 25_000_000  # triangle pairs one check tests at most (about 1 GB at its peak)
+NEAREST = 16  # past that, each triangle is tested against this many nearest (fewer on a mesh too big for it)
+SAMPLE = 256  # triangles whose neighbours are counted to tell how many pairs there would be
+
+
+def _sample(ids: np.ndarray) -> np.ndarray:
+    """An even spread of up to :data:`SAMPLE` of ``ids``."""
+    return ids[np.unique(np.linspace(0, len(ids) - 1, min(len(ids), SAMPLE)).astype(np.int64))]
+
+
+def _expected_pairs(tree: cKDTree, centre: np.ndarray, radius: np.ndarray, usual: float, big: np.ndarray) -> float:
+    """How many pairs :func:`_near_pairs` would find, from a sample of the triangles (counting is cheap; listing
+    them all is what takes the memory)."""
+    s = _sample(np.arange(len(centre)))
+    total = float(np.mean(tree.query_ball_point(centre[s], 2.0 * usual, return_length=True))) * len(centre) / 2
+    if len(big):
+        s = _sample(big)
+        total += float(np.mean(tree.query_ball_point(centre[s], radius[s] + usual, return_length=True))) * len(big)
+    return total
+
+
+def _nearest_pairs(tree: cKDTree, n: int, centre: np.ndarray, max_pairs: int) -> np.ndarray:
+    """Pairs (i, j), i < j, of each triangle with its nearest few (by centre)."""
+    k = int(min(n - 1, NEAREST, max(2, max_pairs // max(n, 1))))
+    _, j = tree.query(centre, k=k + 1, workers=-1)
+    i = np.repeat(np.arange(n, dtype=np.int64), k + 1)
+    j = np.asarray(j, np.int64).reshape(-1)
+    ok = (j < n) & (j != i)
+    lo, hi = np.minimum(i[ok], j[ok]), np.maximum(i[ok], j[ok])
+    key = np.unique(lo * np.int64(n) + hi)
+    return np.stack([key // n, key % n], 1)
+
+
+def _near_pairs(centre: np.ndarray, radius: np.ndarray, max_pairs: int | None = None) -> np.ndarray:
     """Pairs (i, j), i < j, of triangles close enough to touch: centres closer than twice the usual
-    triangle size, and the few big triangles with whatever their size reaches."""
+    triangle size, and the few big triangles with whatever their size reaches. When that would be more
+    than ``max_pairs``, each triangle with its nearest few instead (:func:`_nearest_pairs`)."""
+    max_pairs = MAX_PAIRS if max_pairs is None else max_pairs
+    n = len(centre)
     usual = float(np.percentile(radius, 99))
     tree = cKDTree(centre)
-    pairs = tree.query_pairs(2.0 * usual, output_type="ndarray").reshape(-1, 2)
     big = np.flatnonzero(radius > usual)
+    if _expected_pairs(tree, centre, radius, usual, big) > max_pairs:
+        return _nearest_pairs(tree, n, centre, max_pairs)
+    pairs = tree.query_pairs(2.0 * usual, output_type="ndarray").reshape(-1, 2)
     if len(big):
         # a big triangle with any other: as far as its size and the other's (the usual, or the biggest's) reach
         bigtree = cKDTree(centre[big])
@@ -60,13 +104,14 @@ def _near_pairs(centre: np.ndarray, radius: np.ndarray) -> np.ndarray:
     return pairs
 
 
-def crossing_pairs(mesh: TriMesh, chunk: int = 2_000_000) -> np.ndarray:
-    """The pairs of triangles (i, j), i < j, that pass through each other."""
+def crossing_pairs(mesh: TriMesh, chunk: int = 2_000_000, max_pairs: int | None = None) -> np.ndarray:
+    """The pairs of triangles (i, j), i < j, that pass through each other (past ``max_pairs`` pairs to
+    test, :data:`MAX_PAIRS` by default, those among each triangle's nearest few: see the module's notes)."""
     if mesh.n_faces < 2:
         return np.zeros((0, 2), np.int64)
     tri = mesh.triangles()
     centre = tri.mean(axis=1)
-    pairs = _near_pairs(centre, np.linalg.norm(tri - centre[:, None, :], axis=2).max(axis=1))
+    pairs = _near_pairs(centre, np.linalg.norm(tri - centre[:, None, :], axis=2).max(axis=1), max_pairs)
     f = mesh.faces
     lo, hi = tri.min(axis=1).astype(np.float32), tri.max(axis=1).astype(np.float32)
     out = []
