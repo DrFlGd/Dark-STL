@@ -1264,10 +1264,23 @@ section says how Dark STL writes it. A change to either side goes through that s
 
 - **Marker**: `asset.generator` is `Dark STL <version>`, and `asset.extras.modelWorkshop` is
   `{"version": 1}`, with `"printSize": true` when the Clean tab's transform sized the model to print (a
-  print height or a scale). A plain GLB from *Save a file* has no marker and only the colour textures.
-- **Mesh**: one mesh node (node 0), a primitive per material, `POSITION`, `NORMAL`, `TEXCOORD_0`.
-  Y up, in metres (glTF's unit). The mesh is the model as shown, after its parts, pose, bone turns and
-  the Clean tab's steps.
+  print height or a scale), and `textures` (below) when the model has textures. A plain GLB from
+  *Save a file* has no marker and only the colour textures.
+- **Mesh**: one mesh node (node 0), `POSITION`, `NORMAL`, `TEXCOORD_0`. Y up, in metres (glTF's unit).
+  The mesh is the model as shown, after its parts, pose, bone turns and the Clean tab's steps.
+- **Parts** (the spec's §3.1, 0.63.2; Jerred asked on 2026-12-03 to untick elements in Model Workshop as
+  in Dark STL): for a model with a parts list (`SourceModel.parts`), a primitive per part and material
+  (`TriMesh.face_group`, by part then material), still in the one mesh so the one skin moves them all,
+  each with `extras.modelWorkshop.part`: `{"index": <the part's number in SourceModel.parts>, "name":
+  <its name>}`. Each such primitive has its own range of the vertex lists (one buffer view per
+  attribute, with `byteStride`, and an accessor per primitive with its own `min`/`max`; a vertex where
+  two parts or materials meet is in both), so a reader that takes a primitive's whole list (Model
+  Workshop before its 0.16) takes only its vertices. The materials stay one per material, however many
+  parts use them. Parts switched off aren't written. Model Workshop lists the parts by name and can
+  leave any out. A model without a parts list writes a primitive per material, without the key, sharing
+  the vertex lists as before, and so does a plain GLB from *Save a file*. An enhanced model's faces keep
+  the part of the surface they were made from (the remesh carries `face_group` across), so it is
+  written by part too; its parts are one surface there, so leaving one out leaves an opening.
 - **Textures** (`service._material_maps`), each picture an embedded PNG written once however many
   materials use it:
   - colour: `pbrMetallicRoughness.baseColorTexture` (metallic 0, roughness 1);
@@ -1280,6 +1293,20 @@ section says how Dark STL writes it. A change to either side goes through that s
   - detail normal map: `extras.modelWorkshop.detailNormal`, same convention as the normal map, `repeat`
     from `Material.detail_scale`, `strength` 1.
   Specular masks aren't written (the spec has no place for them yet).
+- **Every texture** (the spec's §4.5, 0.63.2; Jerred asked on 2026-12-03 for the alternatives and skins
+  the Textures tab shows, and confirmed normal maps and the rest go too): `asset.extras.modelWorkshop.textures`
+  lists `{"index", "name", "role"}` for every texture found for the model (`service._listed_textures`),
+  in the Textures tab's order. The role is what a material uses it for (`albedo` "colour", `normal`
+  "normal", `detail_normal` "detailNormal", `height` "height", `specular` "other"); else what its name
+  says (`service.texture_role`: FromSoftware's suffixes, then the Borderlands importer's name rules;
+  a specular or mask name is "other"); else "normal" when it looks like a normal map (the OBJ importer's
+  test); else "other". Pictures are written as the materials' own are, by `service._Pictures`: normal
+  and detail normal maps in glTF's convention (the materials' `normal_green`, or the model's when an
+  unused map's, else detected), height maps grey, the rest as decoded; the same array, so a texture a
+  material uses is listed with its texture index and written once. A texture that can't be decoded is
+  left out. Each picture's `images[].name` is its name. Model Workshop offers the colour ones for any
+  material's colour and keeps the maps for Displace. Listed whether or not the parts that use them are
+  switched on; none for a mesh without UVs.
 - **Skeleton and skin**: the rig's bones are nodes in the rig's order, with their hierarchy. The rest
   pose is **the pose the mesh is exported in**, not the game's bind pose, and the inverse bind
   matrices are that pose's own, so the mesh shows as exported until an animation plays.
@@ -1311,7 +1338,9 @@ section says how Dark STL writes it. A change to either side goes through that s
   - The Export tab's *Include the animations, to pose it in Model Workshop* checkbox (shown for animated
     models, on by default, kept in `exportOpts.painterAnimations`) sends `animations: false` when it's
     off. A plain GLB from *Save a file* doesn't include them unless `animations: true` is passed.
-- **Checked against**: the Khronos glTF validator (no errors or warnings) and three.js 0.170's
+- **Checked against**: the Khronos glTF validator (no errors; its warnings are only that a primitive
+  with a normal map has no `TANGENT`, which the spec has the reader work out, and a listed texture no
+  material uses is an unused object, an information the spec allows) and three.js 0.170's
   `GLTFLoader` and `AnimationMixer`, which give the same vertex positions as Dark STL to within 0.05 mm.
 
 ### Configurable models: a base and parts chosen per slot
@@ -1694,6 +1723,11 @@ side is built in DrFlGd/Model-Painter (branch `feat/clean-pose`).
 - [x] The GLB written to Model Workshop's interchange format, version 1 (`docs/INTERCHANGE.md` in
       Model-Painter): its marker, printSize, normal maps in glTF's convention, height and detail normal
       maps, every texture and every animation by default (Jerred, 2026-12-02)
+- [x] The model's parts by name, and every texture found for the model, in the GLB (0.63.2, the
+      spec's §3.1 and §4.5, written into it with Model Workshop's reader; Jerred, 2026-12-03): a primitive
+      per part and material in the one mesh, parts switched off left out, and every texture listed on the
+      asset with its role, so Model Workshop can leave parts out, colour any material with any colour
+      texture, and give Displace any normal or height map
 - [ ] Model Workshop's Clean and Pose (in Model Workshop: read the skeleton, skin and animations of this
       GLB, play or pick a frame, turn bones)
 - [ ] Once Model Workshop's Clean, Pose and Enhance match Dark STL's, ask Jerred whether Dark STL retires

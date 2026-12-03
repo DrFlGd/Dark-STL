@@ -15,6 +15,7 @@ import io
 import json
 import logging
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -4142,13 +4143,18 @@ class Service(OrganiseCommands, QueueCommands, PeekCommands, GameCheckCommands):
 
         def run(job: Job):
             opts = ExportOptions(scale=scale, material_names=[m.name for m in model.materials], progress=job.report)
+            pictures = _Pictures(model)  # each texture made once, so it's written once
             if args.get("textures", True) and ext in (".obj", ".glb"):
-                opts.textures = _albedo(model, mesh)
+                opts.textures = _albedo(model, mesh, pictures)
             if preset == "painter":  # Model Workshop's interchange format: every texture role, and its marker
                 job.report(0.05, "Normal and height maps")
-                opts.maps = _material_maps(model, mesh)
+                opts.maps = _material_maps(model, mesh, pictures)
                 opts.interchange, opts.generator = True, f"Dark STL {__version__}"
                 opts.print_size = _print_sized(session, which, args)
+                # its parts by name, to leave any out in Model Workshop, and every texture found, with its role
+                opts.part_names = [p.name for p in model.parts] if model.parts else None
+                job.report(0.1, "Every texture")
+                opts.listed_textures = _listed_textures(model, pictures)
             out_mesh = mesh
             out = {}
             if ext == ".glb":  # the skeleton too, standing in the pose the mesh is in
@@ -4375,39 +4381,51 @@ def _shown_kind(which: str) -> None:
         raise AppError(f"There's no '{which}' model: show the Original or Enhanced model.")
 
 
-def _material_maps(model: SourceModel, mesh: TriMesh) -> dict[int, MaterialMaps]:
+class _Pictures:
+    """A model's textures as an export writes them, each made once, so a GLB writes the same array once
+    however many materials or lists name it: as decoded (colour), as a normal map in glTF's convention (a
+    DirectX map's green turned over, Z rebuilt; the convention the importer says or else the one the map's
+    slopes show, as Enhance finds it), or as a grey height map. None when it can't be read."""
+
+    def __init__(self, model: SourceModel):
+        self.model = model
+        self.made: dict[tuple, np.ndarray | None] = {}
+
+    def _make(self, key: str | None, kind: str, make) -> np.ndarray | None:
+        if not key or key not in self.model.textures:
+            return None
+        if (key, kind) not in self.made:
+            try:
+                self.made[(key, kind)] = make(self.model.textures[key].decode())
+            except Exception:  # noqa: BLE001 - exported without that texture
+                self.made[(key, kind)] = None
+        return self.made[(key, kind)]
+
+    def colour(self, key: str | None) -> np.ndarray | None:
+        return self._make(key, "c", lambda img: img)
+
+    def normal(self, key: str | None, green: str | None) -> np.ndarray | None:
+        from ..textures import heightmap as hm
+
+        def make(img):
+            convention = green or None
+            if convention not in ("directx", "opengl"):
+                step = max(1, max(img.shape[:2]) // 2048)  # big maps: every other texel shows it as well
+                convention = hm.detect_convention(img[::step, ::step])[0]
+            return gltf_normal_map(img, convention)
+
+        return self._make(key, "n", make)
+
+    def height(self, key: str | None) -> np.ndarray | None:
+        return self._make(key, "h", height_picture)
+
+
+def _material_maps(model: SourceModel, mesh: TriMesh, pictures: _Pictures | None = None) -> dict[int, MaterialMaps]:
     """Each material's normal, height and detail normal maps for Model Workshop's GLB, as its interchange format
-    has them: normal maps in glTF's convention (a DirectX map's green turned over, Z rebuilt), the convention
-    the importer says or else the one the map's slopes show (as Enhance finds it); height maps grey. A
-    texture several materials use is made once."""
-    from ..textures import heightmap as hm
-
-    made: dict[tuple, np.ndarray | None] = {}
-
-    def normal(key: str | None, green: str | None) -> np.ndarray | None:
-        if not key or key not in model.textures:
-            return None
-        if (key, "n") not in made:
-            try:
-                img = model.textures[key].decode()
-                convention = green or None
-                if convention not in ("directx", "opengl"):
-                    step = max(1, max(img.shape[:2]) // 2048)  # big maps: every other texel shows it as well
-                    convention = hm.detect_convention(img[::step, ::step])[0]
-                made[(key, "n")] = gltf_normal_map(img, convention)
-            except Exception:  # noqa: BLE001 - exported without that texture
-                made[(key, "n")] = None
-        return made[(key, "n")]
-
-    def height(key: str | None) -> np.ndarray | None:
-        if not key or key not in model.textures:
-            return None
-        if (key, "h") not in made:
-            try:
-                made[(key, "h")] = height_picture(model.textures[key].decode())
-            except Exception:  # noqa: BLE001 - exported without that texture
-                made[(key, "h")] = None
-        return made[(key, "h")]
+    has them (see :class:`_Pictures`): normal maps in glTF's convention, height maps grey. A texture several
+    materials use is made once."""
+    pictures = pictures or _Pictures(model)
+    normal, height = pictures.normal, pictures.height
 
     out = {}
     for m in np.unique(mesh.face_material):
@@ -4440,15 +4458,71 @@ def _print_sized(session, which: str, args: dict) -> bool:
     return False
 
 
-def _albedo(model: SourceModel, mesh: TriMesh) -> dict[int, np.ndarray]:
+def _albedo(model: SourceModel, mesh: TriMesh, pictures: _Pictures | None = None) -> dict[int, np.ndarray]:
+    pictures = pictures or _Pictures(model)
     out = {}
     for m in np.unique(mesh.face_material):
         m = int(m)
         if m < len(model.materials) and model.materials[m].albedo in model.textures:
-            try:
-                out[m] = model.textures[model.materials[m].albedo].decode()
-            except Exception:  # noqa: BLE001 - exported without that texture
-                pass
+            img = pictures.colour(model.materials[m].albedo)
+            if img is not None:
+                out[m] = img
+    return out
+
+
+def texture_role(name: str) -> str:
+    """A texture's role by its name, as the importers' rules have it: the suffix FromSoftware's textures end
+    in (``_a`` colour, ``_n`` normal...), else the words Gearbox's and most tools' names carry (``_Dif``, ``_Nrm``,
+    ``_BaseColor``, ``_Spec``...). "albedo", "normal", "height", "specular", or "other" when the name doesn't
+    say."""
+    from ..importers.borderlands import materials as named
+    from ..importers.fromsoft import materials as suffixed
+
+    stem = re.sub(r"\.[A-Za-z0-9]{2,4}$", "", str(name).replace("\\", "/").rsplit("/", 1)[-1])
+    role = suffixed.role_from_name(stem)
+    if role == suffixed.ROLE_DETAIL_NORMAL:
+        return "normal"
+    return role if role != suffixed.ROLE_OTHER else named.role_from_name(stem)
+
+
+def _listed_textures(model: SourceModel, pictures: _Pictures) -> list[tuple[str, np.ndarray, str]]:
+    """Every texture found for the model, (name, picture, role), in the Textures tab's order, for Model
+    Workshop's list of them (docs/INTERCHANGE.md §4.5). The role is what a material uses it for (its colour,
+    "colour"; its normal map, "normal"; its detail normal map, "detailNormal"; its height map, "height"; its
+    specular mask, "other"), else what its name says (the importers' rules, :func:`texture_role`), else
+    "normal" when it looks like a normal map, else "other". Normal and detail normal maps are written in
+    glTF's convention and height maps grey, as the materials' own are (the same arrays, so each is written
+    once); a texture that can't be read is left out."""
+    from ..importers.wavefront import looks_like_normal_map
+
+    uses: dict[str, tuple[str, str | None]] = {}  # a texture -> its role and, for a normal map, its convention
+    for m in model.materials:
+        for key, role in ((m.albedo, "colour"), (m.normal, "normal"), (m.detail_normal, "detailNormal"),
+                          (m.height, "height"), (m.specular, "other")):
+            if key and key not in uses:  # (the first material and role that names it)
+                uses[key] = (role, m.normal_green)
+    greens = {m.normal_green for m in model.materials if m.normal and m.normal_green}
+    model_green = greens.pop() if len(greens) == 1 else None  # how the model's normal maps are made, when one way
+    out = []
+    for key in sorted(model.textures):
+        name = model.textures[key].name or key
+        role, green = uses.get(key, (None, model_green))
+        if role is None:
+            role = {"albedo": "colour", "normal": "normal", "height": "height"}.get(texture_role(name), "other")
+            if role == "other" and texture_role(name) == "other":
+                img = pictures.colour(key)
+                if img is not None and img.ndim == 3 and img.shape[2] >= 3:
+                    step = max(1, max(img.shape[:2]) // 256)  # (a sample tells)
+                    if looks_like_normal_map(img[::step, ::step]):
+                        role = "normal"
+        if role in ("normal", "detailNormal"):
+            img = pictures.normal(key, green)
+        elif role == "height":
+            img = pictures.height(key)
+        else:
+            img = pictures.colour(key)
+        if img is not None:
+            out.append((name, img, role))
     return out
 
 
