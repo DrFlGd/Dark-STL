@@ -55,6 +55,16 @@ class ExportOptions:
     interchange: bool = False
     print_size: bool = False
     generator: str = "Dark STL"
+    # GLB for Model Workshop: the names of the model's parts (indexed by ``TriMesh.face_group``), so each part is
+    # its own primitives (one per material it uses, each with its own range of the vertex lists) with its index
+    # and name in the primitive's extras.modelWorkshop.part; None writes a primitive per material, sharing the
+    # vertex lists, as a plain GLB has it
+    part_names: list[str] | None = None
+    # GLB for Model Workshop: every texture found for the model, (name, picture, role: "colour", "normal",
+    # "detailNormal", "height" or "other"), listed in asset.extras.modelWorkshop.textures; normal maps already in
+    # glTF's convention and height maps grey, as for :class:`MaterialMaps`. A picture a material already uses
+    # (the same array) is written once
+    listed_textures: list[tuple[str, np.ndarray, str]] = field(default_factory=list)
 
 
 INTERCHANGE_VERSION = 1  # Model Workshop's interchange format the GLB for it is written to
@@ -291,6 +301,32 @@ def write_glb(mesh: TriMesh, path: Path, options: ExportOptions) -> None:
         src_vertex, inv = np.unique(corner_v, return_inverse=True)
         uv = None
     inv = inv.reshape(-1, 3)
+    face_material = np.asarray(mesh.face_material)
+    # a primitive per material, or for Model Workshop per part and material, the part's index and name with it
+    if options.part_names is not None:
+        group = np.asarray(mesh.face_group, np.int64)
+        order = np.lexsort((face_material, group))
+        keys = np.stack([group[order], face_material[order]], axis=1)
+        starts = np.flatnonzero(np.r_[True, np.any(keys[1:] != keys[:-1], axis=1)]) if len(order) else np.zeros(0, int)
+        runs = [(order[a:b], int(keys[a, 0])) for a, b in zip(starts, list(starts[1:]) + [len(order)])]
+    else:
+        runs = [(np.flatnonzero(face_material == mat), None) for mat in np.unique(face_material)]
+    # by part, each primitive has its own range of the vertex lists (a vertex where two meet is in both), so a
+    # reader that takes a primitive's whole list takes only its vertices; otherwise the primitives share them
+    spans = None
+    if options.part_names is not None and len(runs) > 1:
+        spans, local, picked, start = [], [], [], 0
+        for faces, _part in runs:
+            used, at = np.unique(inv[faces].reshape(-1), return_inverse=True)
+            spans.append((start, len(used)))
+            local.append(at.astype(np.uint32))
+            picked.append(used)
+            start += len(used)
+        picked = np.concatenate(picked)
+        src_vertex = src_vertex[picked]
+        uv = uv[picked] if uv is not None else None
+    else:
+        local = [inv[faces].astype(np.uint32).reshape(-1) for faces, _part in runs]
     pos = ((mesh.vertices[src_vertex] * scale) @ Z_UP_TO_Y_UP.T).astype(np.float32)
     nrm = (mesh.vertex_normals()[src_vertex] @ Z_UP_TO_Y_UP.T).astype(np.float32)
 
@@ -316,9 +352,28 @@ def write_glb(mesh: TriMesh, path: Path, options: ExportOptions) -> None:
         accessors.append(acc)
         return len(accessors) - 1
 
-    pos_acc = add_accessor(pos, "VEC3", 5126, 34962, minmax=True)
-    nrm_acc = add_accessor(nrm, "VEC3", 5126, 34962)
-    uv_acc = add_accessor(uv, "VEC2", 5126, 34962) if uv is not None else None
+    def add_vertices(arr: np.ndarray, gltf_type: str, component: int, minmax: bool = False) -> list[int]:
+        """A vertex attribute's accessor for each primitive: the same one for all, or each its own range."""
+        if spans is None:
+            return [add_accessor(arr, gltf_type, component, 34962, minmax)] * len(runs)
+        arr = np.ascontiguousarray(arr)
+        view = add_view(arr.tobytes(), 34962)
+        stride = arr.itemsize * (arr.shape[1] if arr.ndim > 1 else 1)
+        views[view]["byteStride"] = stride  # (several accessors read it: glTF asks for the stride then)
+        out = []
+        for start, count in spans:
+            acc = {"bufferView": view, "byteOffset": start * stride, "componentType": component, "count": count,
+                   "type": gltf_type}
+            if minmax:
+                acc["min"] = arr[start:start + count].min(axis=0).tolist()
+                acc["max"] = arr[start:start + count].max(axis=0).tolist()
+            accessors.append(acc)
+            out.append(len(accessors) - 1)
+        return out
+
+    pos_acc = add_vertices(pos, "VEC3", 5126, minmax=True)
+    nrm_acc = add_vertices(nrm, "VEC3", 5126)
+    uv_acc = add_vertices(uv, "VEC2", 5126) if uv is not None else None
 
     images, textures, materials, primitives = [], [], [], []
     written: dict[int, tuple[np.ndarray, int]] = {}  # a picture (by identity) -> its texture, each written once
@@ -343,10 +398,12 @@ def write_glb(mesh: TriMesh, path: Path, options: ExportOptions) -> None:
             extensions.add("KHR_texture_transform")
         return info
 
-    for mat in np.unique(mesh.face_material):
-        sel = mesh.face_material == mat
-        idx = inv[sel].astype(np.uint32).reshape(-1)
-        idx_acc = add_accessor(idx, "SCALAR", 5125, 34963)
+    material_of: dict[int, int] = {}  # a material of the mesh -> its glTF material
+
+    def add_material(mat: int) -> int:
+        known = material_of.get(mat)
+        if known is not None:
+            return known
         material = {"name": _material_name(options, int(mat)),
                     "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 1.0}}
         img = options.textures.get(int(mat))
@@ -366,27 +423,45 @@ def write_glb(mesh: TriMesh, path: Path, options: ExportOptions) -> None:
             if ours:
                 material["extras"] = {"modelWorkshop": ours}
         materials.append(material)
-        attrs = {"POSITION": pos_acc, "NORMAL": nrm_acc}
+        material_of[mat] = len(materials) - 1
+        return material_of[mat]
+
+    for mat in np.unique(face_material):  # the materials in the mesh's order, whatever order the parts use them in
+        add_material(int(mat))
+    for k, (faces, part) in enumerate(runs):
+        attrs = {"POSITION": pos_acc[k], "NORMAL": nrm_acc[k]}
         if uv_acc is not None:
-            attrs["TEXCOORD_0"] = uv_acc
-        primitives.append({"attributes": attrs, "indices": idx_acc, "material": len(materials) - 1})
+            attrs["TEXCOORD_0"] = uv_acc[k]
+        prim = {"attributes": attrs, "indices": add_accessor(local[k], "SCALAR", 5125, 34963),
+                "material": material_of[int(face_material[faces[0]])]}
+        if part is not None:
+            names = options.part_names
+            name = names[part] if 0 <= part < len(names) and names[part] else f"Part {part + 1}"
+            prim["extras"] = {"modelWorkshop": {"part": {"index": part, "name": str(name)}}}
+        primitives.append(prim)
+    # every texture found for the model, with its role (those a material uses written once)
+    listed = []
+    for name, img, role in options.listed_textures if options.interchange and uv_acc is not None else []:
+        listed.append({"index": add_texture(img), "name": str(name), "role": str(role)})
+        images[textures[listed[-1]["index"]]["source"]].setdefault("name", str(name))  # (the picture's name too)
 
     nodes = [{"mesh": 0, "name": path.stem}]
     scene_nodes = [0]
     animations = []
     if options.skeleton is not None and len(options.skeleton[0]):
-        skin = _glb_skin(options, mesh, src_vertex, scale, nodes, scene_nodes, add_accessor)
+        skin = _glb_skin(options, mesh, src_vertex, scale, nodes, scene_nodes, add_accessor, add_vertices)
         if skin is not None:
             joints_acc, weights_acc, skin_json = skin
-            for prim in primitives:
-                prim["attributes"]["JOINTS_0"] = joints_acc
-                prim["attributes"]["WEIGHTS_0"] = weights_acc
+            for k, prim in enumerate(primitives):
+                prim["attributes"]["JOINTS_0"] = joints_acc[k]
+                prim["attributes"]["WEIGHTS_0"] = weights_acc[k]
             nodes[0]["skin"] = 0
             if options.animations and not _cycles(_parents(options.skeleton)):
                 animations = _glb_animations(options, skin_json["joints"], nodes, scale, add_view, accessors)
     asset = {"version": "2.0", "generator": options.generator}
     if options.interchange:
-        asset["extras"] = {"modelWorkshop": {"version": INTERCHANGE_VERSION, **({"printSize": True} if options.print_size else {})}}
+        asset["extras"] = {"modelWorkshop": {"version": INTERCHANGE_VERSION, **({"printSize": True} if options.print_size else {}),
+                                             **({"textures": listed} if listed else {})}}
     gltf = {
         "asset": asset,
         "scene": 0,
@@ -423,10 +498,10 @@ def write_glb(mesh: TriMesh, path: Path, options: ExportOptions) -> None:
 
 
 def _glb_skin(options: ExportOptions, mesh: TriMesh, src_vertex: np.ndarray, scale: float, nodes: list, scene_nodes: list,
-              add_accessor) -> tuple | None:
+              add_accessor, add_vertices) -> tuple | None:
     """The skeleton's nodes (added to ``nodes`` and the scene), and, when the mesh's weights are given, its
-    joints and weights accessors and the skin (inverse bind matrices of the pose itself, so the mesh stays as
-    it is)."""
+    joints and weights accessors (one for each primitive) and the skin (inverse bind matrices of the pose
+    itself, so the mesh stays as it is)."""
     names, _parents_given, world = options.skeleton
     world = np.asarray(world, np.float64).reshape(-1, 4, 4)
     conv, conv_i = _glb_frame(scale)
@@ -463,8 +538,8 @@ def _glb_skin(options: ExportOptions, mesh: TriMesh, src_vertex: np.ndarray, sca
     joints = np.where(weights > 0, joints, 0)
     joints[none, 0], weights[none, 0] = root, 1.0
     component = 5123 if len(names) < 65535 else 5125
-    joints_acc = add_accessor(joints.astype(np.uint16 if component == 5123 else np.uint32), "VEC4", component, 34962)
-    weights_acc = add_accessor(weights.astype(np.float32), "VEC4", 5126, 34962)
+    joints_acc = add_vertices(joints.astype(np.uint16 if component == 5123 else np.uint32), "VEC4", component)
+    weights_acc = add_vertices(weights.astype(np.float32), "VEC4", 5126)
     ibm = np.linalg.pinv(w)
     ibm[:, 3] = [0.0, 0.0, 0.0, 1.0]  # exactly affine, as glTF asks (pinv leaves crumbs of 1e-17 there)
     ibm_acc = add_accessor(np.ascontiguousarray(np.transpose(ibm, (0, 2, 1)).reshape(-1, 16)).astype(np.float32),

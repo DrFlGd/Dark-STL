@@ -386,8 +386,10 @@ it for Model Workshop (below): those moved there in 0.55.0.
   finds Model Workshop, or the older Model Painter, where its installer put it, or set it in *Settings ›
   General*). For an animated model it also carries all the game's animations, so Model Workshop can pose
   it (*Include the animations*; the original model only, since an enhanced one isn't weighted to its
-  bones). The file follows Model Workshop's
-  [interchange format](https://github.com/DrFlGd/Model-Painter/blob/main/docs/INTERCHANGE.md).
+  bones). The model's parts go over by name, so any can be left out in Model Workshop as on the Clean
+  tab, and every texture found for the model goes with it, each marked colour, normal, height or other
+  (the Textures tab's alternatives and skins too), so any colour texture can colour any material there.
+  The file follows Model Workshop's [interchange format](https://github.com/DrFlGd/Model-Painter/blob/main/docs/INTERCHANGE.md).
 - **Export** writes STL, OBJ, PLY or GLB, in millimetres by default, of the original or enhanced
   model. A GLB keeps the skeleton in the pose you made, so Blender opens it posed and rigged.
 

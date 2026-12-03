@@ -79,10 +79,12 @@ def skinned_positions(gltf: dict, blob: bytes, clip: dict | None, t: float) -> n
     skin = gltf["skins"][0]
     ibm = accessor(gltf, blob, skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)
     joint_m = np.stack([world(j) @ ibm[k] for k, j in enumerate(skin["joints"])])
-    attrs = gltf["meshes"][0]["primitives"][0]["attributes"]
-    pos = accessor(gltf, blob, attrs["POSITION"]).astype(np.float64)
-    joints = accessor(gltf, blob, attrs["JOINTS_0"]).astype(np.int64)
-    weights = accessor(gltf, blob, attrs["WEIGHTS_0"]).astype(np.float64)
+    # every primitive's vertices (by part, each has its own), each list once
+    lists = list(dict.fromkeys((a["POSITION"], a["JOINTS_0"], a["WEIGHTS_0"])
+                               for a in (p["attributes"] for p in gltf["meshes"][0]["primitives"])))
+    pos = np.concatenate([accessor(gltf, blob, i) for i, _j, _w in lists]).astype(np.float64)
+    joints = np.concatenate([accessor(gltf, blob, j) for _i, j, _w in lists]).astype(np.int64)
+    weights = np.concatenate([accessor(gltf, blob, w) for _i, _j, w in lists]).astype(np.float64)
     m = np.einsum("vk,vkij->vij", weights, joint_m[joints])
     return np.einsum("vij,vj->vi", m[:, :3, :3], pos) + m[:, :3, 3]
 
