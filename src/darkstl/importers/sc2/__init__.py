@@ -73,6 +73,7 @@ class Sc2Importer(Importer):
     file_filter = "StarCraft II models (*.m3)"
     games = (games.GAME,)
     record_reads = False  # related_files names every file a model reads
+    package_version = 2  # normal maps keeping a mask in red read with X from alpha (0.63.1)
 
     def detect_game(self, folder: Path) -> str | None:
         return catalog.detect_game(Path(folder))

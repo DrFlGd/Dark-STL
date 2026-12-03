@@ -3,9 +3,11 @@ thin parts from being displaced through themselves, and the thickness the 3D vie
 
 import numpy as np
 import pytest
+from scipy.spatial import cKDTree
 
 from darkstl import bench
 from darkstl.app.meshpack import pack_mesh, unpack_mesh
+from darkstl.geometry import intersect
 from darkstl.geometry.intersect import count_crossings, crossing_pairs, crossing_pairs_among
 from darkstl.geometry.mesh import TriMesh, concatenate
 from darkstl.geometry.room import (Room, cap_heights, closed_parts, keep_thin_parts, measure_room, neighbours, settle,
@@ -248,6 +250,45 @@ def test_boxes_through_each_other_cross_and_a_big_triangle_is_not_missed():
     # one huge triangle through a field of small ones: found though it is far bigger than the rest
     big = TriMesh(_tri((-5, -5, 0.55), (5, -5, 0.55), (0, 5, 0.55)), np.array([[0, 1, 2]]))
     assert count_crossings(concatenate([one, big])) > 0
+
+
+class _TreeThatRunsOut(cKDTree):
+    """Listing every pair in reach is what ran out of memory (std::bad_alloc) on a real model."""
+
+    def query_pairs(self, *args, **kwargs):
+        raise MemoryError("std::bad_alloc")
+
+
+def test_relief_far_bigger_than_the_triangles_is_checked_without_listing_every_pair(monkeypatch):
+    # Relief a hundred times the vertex spacing (a StarCraft II normal map read wrongly gave metres on a 5 m
+    # building evened out to a million vertices) stretches the displaced triangles into spikes that reach most
+    # of the mesh. Keeping thin parts then listed every pair of triangles that close to look for crossings,
+    # ran out of memory, and Displace failed with "Something went wrong inside Dark STL".
+    budget = intersect.MAX_PAIRS
+    monkeypatch.setattr(intersect, "cKDTree", _TreeThatRunsOut)
+    monkeypatch.setattr(intersect, "MAX_PAIRS", 50_000)  # this slab's 3,840 triangles: millions of pairs in reach
+    nearest = []
+    shortcut = intersect._nearest_pairs
+    monkeypatch.setattr(intersect, "_nearest_pairs", lambda *a: nearest.append(1) or shortcut(*a))
+    slab = bench.box_mesh([0, 0, 0], [0.6, 0.6, 0.01], 0.02)
+    rng = np.random.default_rng(1)
+    heights = rng.normal(0.0, 2.0, slab.n_vertices)
+    ways = rng.normal(size=(slab.n_vertices, 3))
+    spiky = slab.copy()
+    spiky.vertices = slab.vertices + heights[:, None] * ways / np.linalg.norm(ways, axis=1, keepdims=True)
+    found = crossing_pairs(spiky)
+    assert len(found) > 1000 and (found[:, 0] < found[:, 1]).all() and nearest
+    nearest.clear()
+    out, nrm, info = keep_thin_parts(slab, heights)
+    assert nearest, "the thin parts' check for crossings took the shortcut"
+    assert np.isfinite(out).all() and np.isfinite(nrm).all() and info["capped"] > 0
+    # relief the triangles can carry is still checked exactly, every pair in reach
+    monkeypatch.setattr(intersect, "cKDTree", cKDTree)
+    monkeypatch.setattr(intersect, "MAX_PAIRS", budget)
+    nearest.clear()
+    calm = slab.copy()
+    calm.vertices = slab.vertices + 0.001 * heights[:, None] * slab.vertex_normals()
+    assert count_crossings(calm) == 0 and not nearest
 
 
 # ---------------------------------------------------------------- the Thickness shading

@@ -561,10 +561,13 @@ def diffuse() -> np.ndarray:
     return px
 
 
-def dxt5nm_flat() -> np.ndarray:
-    """A flat normal map kept DXT5nm style: X in alpha, Y in green, red full."""
-    px = np.zeros((4, 4, 4), np.uint8)
+def dxt5nm_flat(h: int = 4, w: int = 4, mask: bool = False) -> np.ndarray:
+    """A flat normal map kept DXT5nm style: X in alpha, Y in green, blue black and red full (``mask``: red holding a
+    mask instead, as in many of the game's maps, the Command Center's among them)."""
+    px = np.zeros((h, w, 4), np.uint8)
     px[..., 0], px[..., 1], px[..., 2], px[..., 3] = 255, 128, 0, 128
+    if mask:
+        px[..., 0] = (np.arange(h * w).reshape(h, w) * 255 // max(h * w - 1, 1)).astype(np.uint8)
     return px
 
 
@@ -594,7 +597,7 @@ def game_files() -> dict[str, bytes]:
         f"{LIB}/{ASSETS}/Effects/Terran/Explosion/Explosion.m3": model_m3(skinned=False, name="Explosion"),
         f"{NOVA}/{ASSETS}/Units/Terran/Nova/Nova.m3": model_m3(name="Nova"),
         f"{LIB}/{ASSETS}/Textures/Marine_Diffuse.dds": rgba_dds(diffuse()),
-        f"{LIB}/{ASSETS}/Textures/Marine_Normal.dds": rgba_dds(dxt5nm_flat()),
+        f"{LIB}/{ASSETS}/Textures/Marine_Normal.dds": rgba_dds(dxt5nm_flat(mask=True)),
         f"{LIB}/{ASSETS}/Textures/Marine_Specular.tga": tga(np.full((4, 4, 4), 90, np.uint8)),
         f"{CORE}/{ASSETS}/Textures/Visor.dds": bc1_dds((0, 0, 255)),
         f"{VOID}/{ASSETS}/Textures/Visor.dds": bc1_dds((255, 0, 0)),  # what void's models see
